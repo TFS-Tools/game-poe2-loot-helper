@@ -31,7 +31,27 @@ pub fn beside_item(cursor: (f32, f32), size: (f32, f32), area: Rect) -> (f32, f3
     on_screen((if use_left { left } else { right }, (cursor.1 - size.1 / 2.0).round()), size, area)
 }
 
-const ITEM_RADIUS: f32 = 70.0;
+/// Where the two boxes go around the game's item card (any unit, y downwards).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Around {
+    /// The side box is on the left of the card.
+    pub left: bool,
+    /// Room for its width.
+    pub width: f32,
+    /// The wide box is above the card.
+    pub above: bool,
+    /// Room for its height.
+    pub height: f32,
+}
+
+/// Each box goes to the side with more room up to the edge of the screen.
+pub fn around(card: Rect, area: Rect, gap: f32) -> Around {
+    let (left, right) = (card.x - area.x, area.x + area.w - card.x - card.w);
+    let (above, below) = (card.y - area.y, area.y + area.h - card.y - card.h);
+    Around { left: left > right, width: left.max(right) - gap, above: above > below, height: above.max(below) - gap }
+}
+
+pub const ITEM_RADIUS: f32 = 70.0;
 const TOLERANCE: f32 = 40.0;
 
 fn distance(p: (f32, f32), r: Rect) -> f32 {
@@ -75,6 +95,16 @@ mod tests {
         assert_eq!(beside_item((440.0, 900.0), (380.0, 400.0), narrow), (520.0, 600.0));
         // Never outside, also with an overlay taller than the screen.
         assert_eq!(beside_item((10.0, 10.0), (380.0, 1200.0), SCREEN).1, 0.0);
+    }
+
+    #[test]
+    fn uses_the_sides_with_more_room() {
+        // The card is at the upper right.
+        let card = Rect { x: 1200.0, y: 100.0, w: 600.0, h: 300.0 };
+        assert_eq!(around(card, SCREEN, 5.0), Around { left: true, width: 1195.0, above: false, height: 595.0 });
+        // At the lower left.
+        let card = Rect { x: 50.0, y: 650.0, w: 600.0, h: 300.0 };
+        assert_eq!(around(card, SCREEN, 5.0), Around { left: false, width: 1265.0, above: true, height: 645.0 });
     }
 
     #[test]

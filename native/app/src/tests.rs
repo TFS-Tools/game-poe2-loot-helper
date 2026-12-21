@@ -79,14 +79,18 @@ impl Screen {
         let scale = 1.0;
         let (w, h) = (SIZE.x as usize, SIZE.y as usize);
         let shapes = self.ctx.tessellate(self.shapes.clone(), scale);
-        let pixels = self.raster.draw(&shapes, scale, w, h);
-        let mut file = Vec::from(*b"BM");
-        for n in [54 + pixels.len() as u32, 0, 54, 40, w as u32, (h as i32).wrapping_neg() as u32, 1 | 32 << 16, 0, 0, 0, 0, 0, 0] {
-            file.extend(n.to_le_bytes());
-        }
-        file.extend(pixels);
-        std::fs::write(PathBuf::from(dir).join(format!("{name}.bmp")), file).unwrap();
+        let pixels = self.raster.draw(&shapes, scale, (0.0, 0.0), w, h);
+        std::fs::write(PathBuf::from(dir).join(format!("{name}.bmp")), bmp(&pixels, w, h)).unwrap();
     }
+}
+
+fn bmp(bgra: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let mut file = Vec::from(*b"BM");
+    for n in [54 + bgra.len() as u32, 0, 54, 40, w as u32, (h as i32).wrapping_neg() as u32, 1 | 32 << 16, 0, 0, 0, 0, 0, 0] {
+        file.extend(n.to_le_bytes());
+    }
+    file.extend(bgra);
+    file
 }
 
 fn until(what: &str, mut ok: impl FnMut() -> bool) {
@@ -205,4 +209,82 @@ fn live_upgrade_search() {
     assert_eq!(run.results[0].error, None);
     println!("{} listings, {} calculated, {} shown", run.results[0].total, run.results[0].evaluated, run.results[0].candidates.len());
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Draws the overlay into pictures of the game, without a window. Needs the installed game.
+/// COMPANION_GAME=<folder> with <name>.ppm (binary, a whole screen), <name>.txt (the item) and <name>.mouse ("x,y").
+#[test]
+#[ignore = "needs the installed game and pictures of it"]
+fn overlay_in_game_pictures() {
+    let dir = PathBuf::from(std::env::var_os("COMPANION_GAME").expect("COMPANION_GAME"));
+    test_data();
+    let core = Core::new();
+    core.start();
+    until("build", || core.state().overview.is_some() && core.state().busy.is_none());
+    until("frames", || core.look.get().is_some());
+    let look = core.look.get().and_then(Option::as_ref).expect("frames of the game");
+    let finder = pictures::Finder::new(look);
+    let theme = core.state().theme.clone();
+    let ctx = egui::Context::default();
+    theme.apply(&ctx);
+    ctx.set_fonts(theme.fonts(Some(&look.font)));
+    let art = crate::card::Art::new(&ctx, look);
+    let mut raster = Raster::default();
+    for file in std::fs::read_dir(&dir).unwrap().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "ppm")) {
+        let data = std::fs::read(&file).unwrap();
+        let head: Vec<&[u8]> = data.splitn(4, |b| *b == b'\n').collect();
+        let size: Vec<usize> = std::str::from_utf8(head[1]).unwrap().split(' ').map(|n| n.parse().unwrap()).collect();
+        let (w, h, pixels) = (size[0], size[1], head[3]);
+        let text = std::fs::read_to_string(file.with_extension("txt")).unwrap();
+        let mouse = std::fs::read_to_string(file.with_extension("mouse")).unwrap();
+        let mouse: Vec<f32> = mouse.trim().split(',').map(|n| n.parse().unwrap()).collect();
+        core.item_check(Some(text.clone()));
+        let done = || matches!(&*core.content.lock().unwrap(), Some(crate::core::Content::Check(c)) if c.text == text && !c.effects.pending);
+        until("effects", done);
+        let content = core.content.lock().unwrap().clone().unwrap();
+        let crate::core::Content::Check(check) = &content else { panic!() };
+
+        let unit = h as f32 / pictures::SMALL_HEIGHT as f32;
+        let small = pictures::Small {
+            width: (w as f32 / unit) as usize,
+            height: pictures::SMALL_HEIGHT,
+            pixels: (0..pictures::SMALL_HEIGHT * (w as f32 / unit) as usize)
+                .map(|i| {
+                    let sw = (w as f32 / unit) as usize;
+                    let (x, y) = ((i % sw) as f32 * unit, (i / sw) as f32 * unit);
+                    let n = unit.ceil() as usize;
+                    let light = |k: usize| pixels[((y as usize + k / n).min(h - 1) * w + (x as usize + k % n).min(w - 1)) * 3..][..3].iter().max().copied().unwrap() as usize;
+                    ((0..n * n).map(light).sum::<usize>() / (n * n)) as u8
+                })
+                .collect(),
+        };
+        let lines = crate::lines::card_lines(&text);
+        let started = Instant::now();
+        let found = finder.find(&small, check.item.rarity, (mouse[0] / unit, mouse[1] / unit), &lines).expect("the card in the picture");
+        println!("{:?}: {found:?}, {} ms", file.file_stem(), started.elapsed().as_millis());
+        let scale = h as f32 / 1080.0;
+        let at = |v: f32| v / 2.0;
+        let spot = crate::card::Spot::Card(crate::card::Card {
+            rect: Rect::from_min_max(egui::pos2(at(found.left), at(found.top)), egui::pos2(at(found.right), at(found.bottom))),
+            rows: found.rows.iter().map(|y| y.map(at)).collect(),
+            row: at(found.row),
+        });
+        let started = Instant::now();
+        let p = crate::overlay::render(&ctx, &mut raster, &content, &theme, Some(&art), &spot, scale, (w as f32, h as f32), &mut 300.0, vec![]);
+        println!("drawn in {} ms: {:?}", started.elapsed().as_millis(), p.parts);
+        let mut all: Vec<u8> = pixels.as_chunks::<3>().0.iter().flat_map(|c| [c[2], c[1], c[0], 255]).collect();
+        for y in 0..p.height {
+            for x in 0..p.width {
+                let (sx, sy) = (x + p.x as usize, y + p.y as usize);
+                if sx < w && sy < h {
+                    let (from, to) = ((y * p.width + x) * 4, (sy * w + sx) * 4);
+                    let a = u32::from(p.bgra[from + 3]);
+                    for c in 0..3 {
+                        all[to + c] = (u32::from(p.bgra[from + c]) + u32::from(all[to + c]) * (255 - a) / 255).min(255) as u8;
+                    }
+                }
+            }
+        }
+        std::fs::write(file.with_extension("bmp"), bmp(&all, w, h)).unwrap();
+    }
 }

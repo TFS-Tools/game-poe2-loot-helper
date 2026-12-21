@@ -4,6 +4,7 @@
 mod card;
 mod core;
 mod hotkey;
+mod lines;
 mod overlay;
 mod pages;
 mod place;

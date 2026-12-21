@@ -1,9 +1,10 @@
-//! Pictures from the game files (DDS): items are uncompressed, gem icons BC1.
+//! Pictures from the game files (DDS): items are uncompressed, gem icons BC1, parts of the interface BC7.
 use crate::{u32_at, Picture, Result};
 
 const HEADER: usize = 148; // DDS header with DX10 part
 const DXGI_RGBA8: u32 = 28;
 const DXGI_BC1: u32 = 71;
+const DXGI_BC7: u32 = 98;
 
 pub fn decode(dds: &[u8], path: &str) -> Result<Picture> {
     let unknown = || format!("{path}: unknown picture format");
@@ -16,15 +17,36 @@ pub fn decode(dds: &[u8], path: &str) -> Result<Picture> {
     let size = match format {
         DXGI_RGBA8 => (w * h).checked_mul(4),
         DXGI_BC1 => (w.div_ceil(4) * h.div_ceil(4)).checked_mul(8),
+        DXGI_BC7 => (w.div_ceil(4) * h.div_ceil(4)).checked_mul(16),
         _ => return Err(unknown()),
     };
     let data = &dds[HEADER..];
     let size = size.filter(|&s| s > 0 && s <= data.len() as u64).ok_or_else(|| format!("{path}: wrong picture size"))?;
     let data = &data[..size as usize];
-    let rgba = if format == DXGI_BC1 { decode_bc1(data, width as usize, height as usize) } else { data.to_vec() };
+    let (w, h) = (width as usize, height as usize);
+    let rgba = match format {
+        DXGI_BC1 => decode_bc1(data, w, h),
+        DXGI_BC7 => decode_bc7(data, w, h),
+        _ => data.to_vec(),
+    };
     let picture = Picture { width, height, rgba };
     // Flasks: front, back and liquid lie next to each other.
     Ok(if path.to_lowercase().contains("/flasks/") && width > height && width >= 3 { stack_flask(&picture) } else { picture })
+}
+
+/// Decodes BC7: blocks of 4 × 4 pixels, 16 bytes each.
+fn decode_bc7(data: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let mut out = vec![0; width * height * 4];
+    for (i, block) in data.as_chunks::<16>().0.iter().enumerate() {
+        let (left, top) = (i % width.div_ceil(4) * 4, i / width.div_ceil(4) * 4);
+        let mut pixels = [0; 64];
+        bcdec_rs::bc7(block, &mut pixels, 16);
+        for y in top..(top + 4).min(height) {
+            let n = (width - left).min(4) * 4;
+            out[(y * width + left) * 4..][..n].copy_from_slice(&pixels[(y - top) * 16..][..n]);
+        }
+    }
+    out
 }
 
 /// Decodes BC1 (DXT1): blocks of 4 × 4 pixels, each with two colours and 2 bits per pixel.
@@ -107,7 +129,8 @@ pub mod tests {
 
     #[test]
     fn refuses_unknown_formats_and_cut_off_files() {
-        assert!(decode(&dds(1, 1, &[0; 4], 98), "x").unwrap_err().contains("format"));
+        assert!(decode(&dds(1, 1, &[0; 4], 200), "x").unwrap_err().contains("format"));
+        assert!(decode(&dds(4, 4, &[0; 4], 98), "x").is_err()); // BC7, a block has 16 bytes
         assert!(decode(&dds(4, 4, &[0; 12], 28), "x").unwrap_err().contains("size"));
         assert!(decode(&dds(0, 4, &[0; 12], 28), "x").unwrap_err().contains("size"));
         assert!(decode(&dds(u32::MAX, u32::MAX, &[0; 12], 28), "x").unwrap_err().contains("size"));

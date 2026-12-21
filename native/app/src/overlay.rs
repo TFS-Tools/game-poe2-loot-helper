@@ -1,18 +1,21 @@
 //! The item check window above the game, and the hotkey. Both live on one thread with its own Windows messages.
 //!
-//! The window appears without taking the keyboard from the game. It is one picture with transparency, so
-//! nothing invisible lies above the game, and it needs no graphics context.
+//! The window never takes the keyboard from the game, also not when it is clicked: the game would miss that the
+//! hotkey is released, and keep its item card open. It is one picture with transparency, so nothing invisible
+//! lies above the game, and it needs no graphics context.
 use crate::{
     card,
     core::{log, Content, Core},
     hotkey,
-    place::{beside_item, on_screen, LeaveWatch, Rect},
+    lines::card_lines,
+    place::{beside_item, on_screen, LeaveWatch, Rect, ITEM_RADIUS},
     raster::Raster,
     theme::Theme,
     win,
 };
 use eframe::egui::{self, pos2, vec2, Event, Modifiers, PointerButton, RawInput};
 use engine::store::Position;
+use pictures::{Finder, Small};
 use std::{
     cell::RefCell,
     ptr::null_mut,
@@ -25,7 +28,7 @@ use windows_sys::Win32::{
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
     UI::{
         Controls::WM_MOUSELEAVE,
-        Input::KeyboardAndMouse::{RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent, UnregisterHotKey, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE},
+        Input::KeyboardAndMouse::{RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent, UnregisterHotKey, TME_LEAVE, TRACKMOUSEEVENT},
         WindowsAndMessaging::*,
     },
 };
@@ -34,6 +37,7 @@ const WM_WAKE: u32 = WM_APP + 1;
 const HOTKEY: i32 = 1;
 const LEAVE_TIMER: usize = 1;
 const TOP_TIMER: usize = 2;
+const CARD_TIMER: usize = 3;
 const DRAG_FROM: f32 = 4.0;
 
 enum Order {
@@ -88,6 +92,32 @@ struct Press {
     dragging: bool,
 }
 
+/// The game's item card, in pixels of the screen.
+#[derive(Clone, Debug, PartialEq)]
+struct GameCard {
+    rect: Rect,
+    rows: Vec<Option<f32>>,
+    row: f32,
+}
+
+impl GameCard {
+    fn close_to(&self, o: &GameCard) -> bool {
+        let near = |a: f32, b: f32| (a - b).abs() < 3.0;
+        let (a, b) = (self.rect, o.rect);
+        let rows = self.rows.iter().zip(&o.rows).all(|(a, b)| match (a, b) {
+            (Some(a), Some(b)) => near(*a, *b),
+            _ => a.is_some() == b.is_some(),
+        });
+        near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h) && rows
+    }
+}
+
+/// The look of the game's item cards, once it has been read from the game files.
+struct GameLook {
+    finder: Finder,
+    art: card::Art,
+}
+
 struct Overlay {
     core: Arc<Core>,
     window: HWND,
@@ -96,15 +126,34 @@ struct Overlay {
     ctx: egui::Context,
     raster: Raster,
     theme: Option<Theme>,
+    look: Option<GameLook>,
     /// Mouse and wheel since the last picture.
     events: Vec<Event>,
+    /// The window: around all boxes.
     rect: Rect,
+    /// The boxes, on the screen.
+    parts: Vec<Rect>,
+    /// The game's picture on the screen.
+    area: Rect,
+    /// Pixels per point.
     scale: f32,
+    card: Option<GameCard>,
+    /// The part of the screen with the card when it was found.
+    card_picture: Vec<u8>,
+    /// Look for the card so many more times.
+    look_again: u32,
+    ticks: u32,
+    alt: bool,
+    wide_height: f32,
+    /// How far the user has dragged the boxes.
+    shift: (f32, f32),
+    /// Clicks go to the game: the mouse is still on the item, which a box may cover.
+    through: bool,
     /// Where the mouse was when the hotkey was pressed.
     item: (f32, f32),
     fresh: bool,
     visible: bool,
-    leave: Option<LeaveWatch>,
+    leave: Vec<LeaveWatch>,
     press: Option<Press>,
     on_control: bool,
     hovering: bool,
@@ -150,7 +199,7 @@ unsafe fn create_window() -> HWND {
     wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW);
     RegisterClassW(&wc);
     let title = win::wide("PoE2 Build Companion – item check");
-    CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, class.as_ptr(), title.as_ptr(), WS_POPUP, 0, 0, 10, 10, null_mut(), null_mut(), instance, null_mut())
+    CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class.as_ptr(), title.as_ptr(), WS_POPUP, 0, 0, 10, 10, null_mut(), null_mut(), instance, null_mut())
 }
 
 unsafe fn run(inbox: mpsc::Receiver<Order>) {
@@ -158,7 +207,7 @@ unsafe fn run(inbox: mpsc::Receiver<Order>) {
     while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
         if msg.message == WM_HOTKEY {
             with(|o| {
-                o.item = win::cursor();
+                o.item = win::item_place();
                 o.core.item_check(None);
             });
         }
@@ -188,8 +237,6 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: L
     let point = || ((l & 0xffff) as i16 as f32, ((l >> 16) & 0xffff) as i16 as f32);
     match message {
         WM_LBUTTONDOWN => {
-            // Active while it is used, so that buttons and Esc work above a fullscreen game.
-            SetForegroundWindow(window);
             SetCapture(window);
             with(|o| o.pressed(point()));
         }
@@ -213,11 +260,13 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: L
                 o.dirty = true;
             });
         }
-        WM_KEYDOWN if w == VK_ESCAPE as usize => {
-            with(Overlay::hide);
-        }
+        WM_MOUSEACTIVATE => return MA_NOACTIVATE as LRESULT,
         WM_TIMER => {
-            with(|o| if w == LEAVE_TIMER { o.watch_mouse() } else { o.stay_on_top() });
+            with(|o| match w {
+                LEAVE_TIMER => o.watch_mouse(),
+                CARD_TIMER => o.follow_card(),
+                _ => o.stay_on_top(),
+            });
         }
         _ => return DefWindowProcW(window, message, w, l),
     }
@@ -234,13 +283,24 @@ impl Overlay {
             ctx: egui::Context::default(),
             raster: Raster::default(),
             theme: None,
+            look: None,
             events: Vec::new(),
             rect: Rect::default(),
+            parts: Vec::new(),
+            area: Rect::default(),
             scale: 1.0,
+            card: None,
+            card_picture: Vec::new(),
+            look_again: 0,
+            ticks: 0,
+            alt: false,
+            wide_height: 300.0,
+            shift: (0.0, 0.0),
+            through: false,
             item: win::cursor(),
             fresh: false,
             visible: false,
-            leave: None,
+            leave: Vec::new(),
             press: None,
             on_control: false,
             hovering: false,
@@ -254,7 +314,7 @@ impl Overlay {
         match order {
             Order::Show(c) => {
                 self.content = Some(c);
-                self.leave = None;
+                self.leave.clear();
                 (self.fresh, self.dirty) = (true, true);
             }
             Order::Update(c) => {
@@ -279,6 +339,73 @@ impl Overlay {
         self.core.state().stored.settings.overlay_stays || std::env::var_os("COMPANION_TEST").is_some()
     }
 
+    // ---------- The game's item card ----------
+
+    /// Looks for the card on the screen; true if it is there.
+    fn find_card(&mut self) -> bool {
+        let (Some(look), Some(Content::Check(check))) = (&self.look, &self.content) else { return false };
+        let a = self.area;
+        let height = pictures::SMALL_HEIGHT;
+        let unit = a.h / height as f32;
+        let width = (a.w / unit).round() as usize;
+        let Some(mut pixels) = win::small_picture([a.x, a.y, a.w, a.h], width, height) else { return false };
+        // Our own boxes are not a card of the game.
+        for p in self.parts.iter().filter(|_| self.visible) {
+            let at = |v: f32, max: usize| (v / unit).round().clamp(0.0, max as f32) as usize;
+            let (x0, x1) = (at(p.x - a.x, width), at(p.x + p.w - a.x, width));
+            for y in at(p.y - a.y, height)..at(p.y + p.h - a.y, height) {
+                pixels[y * width + x0..y * width + x1].fill(0);
+            }
+        }
+        let small = Small { width, height, pixels };
+        if let Some(c) = &self.card {
+            // Nothing new where the card is: no search.
+            let now = part_of(&small, c, a, unit);
+            let difference: u64 = now.iter().zip(&self.card_picture).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
+            if now.len() == self.card_picture.len() && difference < now.len() as u64 * 5 {
+                return true;
+            }
+        }
+        let lines = card_lines(&check.text);
+        let mouse = ((self.item.0 - a.x) / unit, (self.item.1 - a.y) / unit);
+        let Some(found) = look.finder.find(&small, check.item.rarity, mouse, &lines) else { return false };
+        // Later the mouse can be on another item: only a card with the same text counts.
+        if self.card.is_some() && !lines.is_empty() && found.rows.iter().all(Option::is_none) {
+            return false;
+        }
+        let k = a.h / 2160.0;
+        let card = GameCard {
+            rect: Rect { x: a.x + found.left * k, y: a.y + found.top * k, w: (found.right - found.left) * k, h: (found.bottom - found.top) * k },
+            rows: found.rows.iter().map(|y| y.map(|y| a.y + y * k)).collect(),
+            row: found.row * k,
+        };
+        self.card_picture = part_of(&small, &card, a, unit);
+        if !self.card.as_ref().is_some_and(|c| c.close_to(&card)) {
+            self.card = Some(card);
+            self.dirty = true;
+        }
+        true
+    }
+
+    /// The card changes its size when Alt is pressed or released: the boxes follow it.
+    fn follow_card(&mut self) {
+        if self.press.is_some() || self.shift != (0.0, 0.0) {
+            return;
+        }
+        self.ticks += 1;
+        let alt = win::alt_down();
+        if alt != self.alt {
+            self.alt = alt;
+            self.look_again = 3;
+        } else if self.card.is_some() && self.ticks.is_multiple_of(8) {
+            self.look_again = 1;
+        }
+        if self.look_again > 0 {
+            self.look_again -= 1;
+            self.find_card();
+        }
+    }
+
     // ---------- Drawing ----------
 
     fn draw_if_needed(&mut self) {
@@ -287,39 +414,62 @@ impl Overlay {
         }
         let Some(content) = self.content.clone() else { return };
         let state = self.core.state();
-        if self.theme.as_ref() != Some(&state.theme) {
+        let game = self.core.look.get().and_then(Option::as_ref);
+        let new_look = self.look.is_none() && game.is_some();
+        if self.theme.as_ref() != Some(&state.theme) || new_look {
             state.theme.apply(&self.ctx);
-            self.ctx.set_fonts(state.theme.fonts());
+            self.ctx.set_fonts(state.theme.fonts(game.map(|g| g.font.as_slice())));
             self.theme = Some(state.theme.clone());
         }
-        let (at, stays) = (self.place_for_screen(), self.stays());
-        let (area, scale) = win::screen_at(at.0, at.1);
-        let area = Rect { x: area[0], y: area[1], w: area[2], h: area[3] };
-        self.scale = scale * state.theme.overlay_size;
-        let picture = render(&self.ctx, &mut self.raster, &content, &state.theme, self.scale, area.h, std::mem::take(&mut self.events));
-        let size = (picture.width as f32, picture.height as f32);
-        let origin = if self.visible && (stays || !self.fresh) {
-            on_screen((self.rect.x, self.rect.y), size, area)
-        } else if !stays {
-            beside_item(self.item, size, area)
-        } else {
-            let saved = state.stored.settings.overlay_position.map(|p| (p.x as f32, p.y as f32));
-            on_screen(saved.unwrap_or((self.item.0 + 18.0, self.item.1 - 40.0)), size, area)
+        if let (true, Some(g)) = (new_look, game) {
+            self.look = Some(GameLook { finder: Finder::new(g), art: card::Art::new(&self.ctx, g) });
+        }
+        let stays = self.stays();
+        if self.fresh {
+            let [x, y, w, h] = win::game_area(self.item);
+            self.area = Rect { x, y, w, h };
+            (self.card, self.shift, self.look_again, self.alt) = (None, (0.0, 0.0), 4, win::alt_down());
+            self.find_card();
+            self.dirty = false;
+        }
+        let area = self.area;
+        self.scale = (area.h / 1080.0).max(0.7) * state.theme.overlay_size;
+        let k = self.scale;
+        let spot = match &self.card {
+            Some(c) => card::Spot::Card(card::Card {
+                rect: egui::Rect::from_min_size(pos2((c.rect.x - area.x) / k, (c.rect.y - area.y) / k), vec2(c.rect.w / k, c.rect.h / k)),
+                rows: c.rows.iter().map(|y| y.map(|y| (y - area.y) / k)).collect(),
+                row: c.row / k,
+            }),
+            None => {
+                let saved = state.stored.settings.overlay_position.filter(|_| stays).map(|p| (p.x as f32, p.y as f32));
+                let size = (card::WIDTH * k, self.wide_height * k);
+                let at = saved.map_or_else(|| beside_item(self.item, size, area), |p| on_screen(p, size, area));
+                card::Spot::Free(pos2((at.0 - area.x) / k, (at.1 - area.y) / k))
+            }
         };
-        self.rect = Rect { x: origin.0.round(), y: origin.1.round(), w: size.0, h: size.1 };
+        let art = self.look.as_ref().map(|l| &l.art);
+        let events = std::mem::take(&mut self.events);
+        let picture = render(&self.ctx, &mut self.raster, &content, &state.theme, art, &spot, k, (area.w, area.h), &mut self.wide_height, events);
+        let from = (area.x + self.shift.0, area.y + self.shift.1);
+        self.rect = Rect { x: from.0 + picture.x, y: from.1 + picture.y, w: picture.width as f32, h: picture.height as f32 };
+        self.parts = picture.parts.iter().map(|p| Rect { x: p.x + from.0, y: p.y + from.1, ..*p }).collect();
         self.present(&picture);
         self.on_control = picture.on_control;
-        if self.fresh {
+        if self.fresh || self.leave.len() != self.parts.len() {
             self.fresh = false;
-            self.leave = (!stays).then(|| LeaveWatch::new(self.item, scale));
+            let scale = win::screen_at(self.item.0, self.item.1).1;
+            self.leave = if stays { Vec::new() } else { self.parts.iter().map(|_| LeaveWatch::new(self.item, scale)).collect() };
         }
         unsafe {
             if !self.visible {
                 self.visible = true;
                 self.game_was_front = win::game_in_front();
+                self.set_through(true);
                 ShowWindow(self.window, SW_SHOWNOACTIVATE); // the game keeps the keyboard
                 SetTimer(self.window, LEAVE_TIMER, 80, None);
                 SetTimer(self.window, TOP_TIMER, 1000, None);
+                SetTimer(self.window, CARD_TIMER, 120, None);
                 self.raise();
             }
         }
@@ -332,13 +482,17 @@ impl Overlay {
         }
     }
 
-    /// The point that decides on which screen the overlay is.
-    fn place_for_screen(&self) -> (f32, f32) {
-        if self.visible && (self.stays() || !self.fresh) {
-            return (self.rect.x + self.rect.w / 2.0, self.rect.y + 20.0);
+    /// While the mouse is on the item, a box above it must not take the mouse from the game.
+    fn set_through(&mut self, on: bool) {
+        let on = on && std::env::var_os("COMPANION_TEST").is_none();
+        if self.through != on {
+            self.through = on;
+            unsafe {
+                let style = GetWindowLongPtrW(self.window, GWL_EXSTYLE);
+                let flag = WS_EX_TRANSPARENT as isize;
+                SetWindowLongPtrW(self.window, GWL_EXSTYLE, if on { style | flag } else { style & !flag });
+            }
         }
-        let saved = self.core.state().stored.settings.overlay_position;
-        saved.filter(|_| self.stays()).map_or(self.item, |p| (p.x as f32 + 20.0, p.y as f32 + 20.0))
     }
 
     fn act(&mut self, action: card::Action) {
@@ -387,7 +541,8 @@ impl Overlay {
     // ---------- Mouse ----------
 
     fn point(&self, p: (f32, f32)) -> egui::Pos2 {
-        pos2(p.0 / self.scale, p.1 / self.scale)
+        let from = (self.rect.x - self.shift.0 - self.area.x, self.rect.y - self.shift.1 - self.area.y);
+        pos2((p.0 + from.0) / self.scale, (p.1 + from.1) / self.scale)
     }
 
     fn pressed(&mut self, p: (f32, f32)) {
@@ -416,7 +571,11 @@ impl Overlay {
             let by = (now.0 - start.0, now.1 - start.1);
             if !on_control && (*dragging || by.0.hypot(by.1) >= DRAG_FROM) {
                 *dragging = true;
-                (self.rect.x, self.rect.y) = (window.0 + by.0, window.1 + by.1);
+                let step = (window.0 + by.0 - self.rect.x, window.1 + by.1 - self.rect.y);
+                for r in self.parts.iter_mut().chain([&mut self.rect]) {
+                    (r.x, r.y) = (r.x + step.0, r.y + step.1);
+                }
+                self.shift = (self.shift.0 + step.0, self.shift.1 + step.1);
                 unsafe { SetWindowPos(self.window, null_mut(), self.rect.x as i32, self.rect.y as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
                 return;
             }
@@ -427,8 +586,8 @@ impl Overlay {
 
     fn released(&mut self, p: (f32, f32)) {
         if let Some(Press { dragging: true, .. }) = self.press.take() {
-            // The place is only remembered while the overlay stays open.
-            if self.stays() {
+            // The place is for items whose card is not found.
+            if let (true, None) = (self.stays(), &self.card) {
                 self.core.save_overlay_position(Position { x: self.rect.x as f64, y: self.rect.y as f64 });
             }
             self.events.push(Event::PointerGone);
@@ -441,27 +600,20 @@ impl Overlay {
         self.mouse = None;
         self.events.push(Event::PointerGone);
         self.dirty = true;
-        self.return_focus();
     }
 
     // ---------- Closing and staying on top ----------
 
     fn hide(&mut self) {
         *self.open.lock().unwrap() = false;
-        (self.visible, self.leave, self.press) = (false, None, None);
+        (self.visible, self.press, self.card) = (false, None, None);
+        self.leave.clear();
         self.events.clear();
-        self.return_focus();
         unsafe {
             KillTimer(self.window, LEAVE_TIMER);
             KillTimer(self.window, TOP_TIMER);
+            KillTimer(self.window, CARD_TIMER);
             ShowWindow(self.window, SW_HIDE);
-        }
-    }
-
-    /// Gives the keyboard back to the game if a click made the overlay active.
-    fn return_focus(&self) {
-        if unsafe { GetForegroundWindow() } == self.window && !win::focus_game() {
-            log("the game could not get the focus back");
         }
     }
 
@@ -470,8 +622,12 @@ impl Overlay {
         if self.press.is_some() {
             return;
         }
-        let rect = self.rect;
-        if self.leave.as_mut().is_some_and(|w| w.left(win::cursor(), rect)) {
+        let mouse = win::cursor();
+        let on_item = ITEM_RADIUS * win::screen_at(self.item.0, self.item.1).1;
+        self.set_through((mouse.0 - self.item.0).hypot(mouse.1 - self.item.1) < on_item);
+        // On its way to one of the boxes, the mouse may move away from the other one.
+        let left = self.leave.iter_mut().zip(&self.parts).map(|(w, part)| w.left(mouse, *part)).filter(|left| *left).count();
+        if left > 0 && left == self.leave.len() {
             self.hide();
         }
     }
@@ -491,10 +647,23 @@ impl Overlay {
     }
 }
 
+/// The pixels of the card.
+fn part_of(s: &Small, c: &GameCard, area: Rect, unit: f32) -> Vec<u8> {
+    let at = |v: f32, max: usize| (v / unit).round().clamp(0.0, max as f32) as usize;
+    let (x0, x1) = (at(c.rect.x - area.x, s.width), at(c.rect.x + c.rect.w - area.x, s.width));
+    let rows = at(c.rect.y - area.y, s.height)..at(c.rect.y + c.rect.h - area.y, s.height);
+    rows.flat_map(|y| &s.pixels[y * s.width + x0..y * s.width + x1]).copied().collect()
+}
+
 pub struct Picture {
+    /// Place in the game's picture, in pixels.
+    pub x: f32,
+    pub y: f32,
     pub width: usize,
     pub height: usize,
     pub bgra: Vec<u8>,
+    /// The boxes, also in the game's picture.
+    pub parts: Vec<Rect>,
     pub actions: Vec<card::Action>,
     /// The mouse is on a button: pressing it must not move the window.
     pub on_control: bool,
@@ -502,36 +671,40 @@ pub struct Picture {
     pub again: bool,
 }
 
-/// Lays out the card until its size is known, then draws it. Taller than the screen: it scrolls.
-pub fn render(ctx: &egui::Context, raster: &mut Raster, content: &Content, theme: &Theme, scale: f32, max_height: f32, events: Vec<Event>) -> Picture {
+/// Lays out the boxes until their places are known, then draws them.
+#[allow(clippy::too_many_arguments)]
+pub fn render(ctx: &egui::Context, raster: &mut Raster, content: &Content, theme: &Theme, art: Option<&card::Art>, spot: &card::Spot, scale: f32, area: (f32, f32), wide_height: &mut f32, events: Vec<Event>) -> Picture {
     let mut events = Some(events);
-    let mut size = vec2(card::WIDTH, 100.0);
+    let mut parts: Vec<egui::Rect> = Vec::new();
     let mut actions = Vec::new();
     let mut on_control = false;
     let mut output = None;
-    let limit = (max_height / scale).floor();
-    for _ in 0..4 {
-        let mut input = RawInput { screen_rect: Some(egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(card::WIDTH, limit))), events: events.take().unwrap_or_default(), focused: true, ..Default::default() };
+    for _ in 0..5 {
+        let mut input = RawInput { screen_rect: Some(egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(area.0 / scale, area.1 / scale))), events: events.take().unwrap_or_default(), focused: true, ..Default::default() };
         input.time = Some(base::util::now_ms() as f64 / 1000.0 % 1e6);
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(scale);
-        let mut new = size;
+        let before = *wide_height;
+        let mut now = Vec::new();
         let mut out = ctx.run_ui(input, |ui| {
-            let res = card::show(ui, content, theme, limit);
-            new = res.size;
+            let res = card::show(ui, content, theme, art, spot, wide_height);
+            now = res.parts;
             on_control = res.on_control;
             actions.extend(res.actions);
         });
         raster.update(std::mem::take(&mut out.textures_delta));
-        let done = new == size;
-        size = new;
+        let done = now == parts && *wide_height == before;
+        parts = now;
         output = Some(out);
         if done {
             break;
         }
     }
     let out = output.expect("at least one pass");
-    let (width, height) = ((size.x * scale).ceil().max(1.0) as usize, (size.y * scale).ceil().max(1.0) as usize);
+    let all = parts.iter().copied().reduce(egui::Rect::union).unwrap_or(egui::Rect::ZERO);
+    let (x, y) = ((all.left() * scale).floor(), (all.top() * scale).floor());
+    let (width, height) = (((all.right() * scale).ceil() - x).max(1.0) as usize, ((all.bottom() * scale).ceil() - y).max(1.0) as usize);
     let shapes = ctx.tessellate(out.shapes, out.pixels_per_point);
     let again = ctx.has_requested_repaint() && ctx.input(|i| i.smooth_scroll_delta().y != 0.0);
-    Picture { width, height, bgra: raster.draw(&shapes, out.pixels_per_point, width, height), actions, on_control, again }
+    let parts = parts.iter().map(|r| Rect { x: r.left() * scale, y: r.top() * scale, w: r.width() * scale, h: r.height() * scale }).collect();
+    Picture { x, y, width, height, bgra: raster.draw(&shapes, out.pixels_per_point, (x, y), width, height), parts, actions, on_control, again }
 }

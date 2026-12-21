@@ -5,7 +5,7 @@
 use std::{ptr::null_mut, thread::sleep, time::Duration};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HGLOBAL, HWND, POINT, RECT},
-    Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+    Graphics::Gdi::*,
     System::{
         DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData},
         Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE},
@@ -15,10 +15,10 @@ use windows_sys::Win32::{
     UI::{
         HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
         Input::KeyboardAndMouse::{
-            GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL, VK_MENU,
+            GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL, VK_MENU, VK_SHIFT,
         },
         Shell::{ShellExecuteW, SHGetKnownFolderPath, FOLDERID_Documents},
-        WindowsAndMessaging::{FindWindowW, GetCursorPos, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, MessageBoxW, SetForegroundWindow, ShowWindow, IsIconic, MB_ICONERROR, SW_RESTORE, SW_SHOWNORMAL},
+        WindowsAndMessaging::{FindWindowW, GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, MessageBoxW, SetForegroundWindow, ShowWindow, IsIconic, MB_ICONERROR, SW_RESTORE, SW_SHOWNORMAL},
     },
 };
 
@@ -78,6 +78,27 @@ pub fn set_clipboard_text(text: &str) -> bool {
 
 fn is_down(key: u16) -> bool {
     unsafe { GetAsyncKeyState(key as i32) < 0 }
+}
+
+pub fn alt_down() -> bool {
+    is_down(VK_MENU)
+}
+
+/// Waits until all keys of the hotkey are up, and a moment longer for the game to notice it.
+pub fn wait_for_release(hotkey: &str) {
+    if std::env::var_os("COMPANION_TEST").is_some() {
+        return;
+    }
+    let key = crate::hotkey::codes(hotkey).map_or(0, |(_, k)| k as u16);
+    let start = std::time::Instant::now();
+    let mut waited = false;
+    while [VK_CONTROL, VK_MENU, VK_SHIFT, key].into_iter().any(|k| k != 0 && is_down(k)) && start.elapsed() < Duration::from_secs(3) {
+        sleep(Duration::from_millis(10));
+        waited = true;
+    }
+    if waited || game_in_front() {
+        sleep(Duration::from_millis(100));
+    }
 }
 
 /// One Ctrl+Alt+C: the game copies the item under the mouse, with the details of each modifier.
@@ -184,6 +205,63 @@ pub fn screen_at(x: f32, y: f32) -> ([f32; 4], f32) {
         GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
         let RECT { left, top, right, bottom } = info.rcWork;
         ([left as f32, top as f32, (right - left) as f32, (bottom - top) as f32], dpi as f32 / 96.0)
+    }
+}
+
+/// Place of the item the hotkey is about: the mouse.
+pub fn item_place() -> (f32, f32) {
+    let test = std::env::var("COMPANION_TEST_MOUSE").ok();
+    let place = test.as_deref().and_then(|t| t.split_once(',')).and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
+    place.unwrap_or_else(cursor)
+}
+
+/// The picture of the game on the screen (left, top, width, height); without a game window the whole screen.
+pub fn game_area(at: (f32, f32)) -> [f32; 4] {
+    let title = std::env::var("COMPANION_TEST_GAME").unwrap_or(GAME_TITLE.into());
+    unsafe {
+        let w = FindWindowW(null_mut(), wide(&title).as_ptr());
+        let mut size: RECT = std::mem::zeroed();
+        let mut from = POINT { x: 0, y: 0 };
+        if !w.is_null() && IsIconic(w) == 0 && GetClientRect(w, &mut size) != 0 && ClientToScreen(w, &mut from) != 0 && size.bottom >= 480 {
+            let area = [from.x as f32, from.y as f32, size.right as f32, size.bottom as f32];
+            if at.0 >= area[0] && at.1 >= area[1] && at.0 < area[0] + area[2] && at.1 < area[1] + area[3] {
+                return area;
+            }
+        }
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        GetMonitorInfoW(MonitorFromPoint(POINT { x: at.0 as i32, y: at.1 as i32 }, MONITOR_DEFAULTTONEAREST), &mut info);
+        let RECT { left, top, right, bottom } = info.rcMonitor;
+        [left as f32, top as f32, (right - left) as f32, (bottom - top) as f32]
+    }
+}
+
+/// A small copy of this part of the screen: the brightness of each pixel, only in memory.
+pub fn small_picture(area: [f32; 4], width: usize, height: usize) -> Option<Vec<u8>> {
+    unsafe {
+        let screen = GetDC(null_mut());
+        let memory = CreateCompatibleDC(screen);
+        let mut info: BITMAPINFO = std::mem::zeroed();
+        info.bmiHeader = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: width as i32, biHeight: -(height as i32), biPlanes: 1, biBitCount: 32, ..std::mem::zeroed() };
+        let mut bits = null_mut();
+        let bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        let mut res = None;
+        if !bitmap.is_null() && !bits.is_null() {
+            let old = SelectObject(memory, bitmap);
+            SetStretchBltMode(memory, HALFTONE);
+            SetBrushOrgEx(memory, 0, 0, null_mut());
+            let [x, y, w, h] = area.map(|v| v as i32);
+            if StretchBlt(memory, 0, 0, width as i32, height as i32, screen, x, y, w, h, SRCCOPY) != 0 {
+                GdiFlush();
+                let pixels = std::slice::from_raw_parts(bits as *const [u8; 4], width * height);
+                res = Some(pixels.iter().map(|p| p[0].max(p[1]).max(p[2])).collect());
+            }
+            SelectObject(memory, old);
+            DeleteObject(bitmap);
+        }
+        DeleteDC(memory);
+        ReleaseDC(null_mut(), screen);
+        res
     }
 }
 

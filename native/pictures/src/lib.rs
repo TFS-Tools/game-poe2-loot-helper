@@ -2,16 +2,20 @@
 mod art;
 mod bundle;
 mod dds;
+mod find;
 mod gamedir;
 mod loader;
+mod look;
 mod registry;
 mod source;
 mod table;
 
 use base::types::{Gem, ItemInfo, Overview};
 
+pub use find::{without_ranges, Finder, Found, Small, HEIGHT as SMALL_HEIGHT};
 pub use gamedir::find_game_dir;
 pub use loader::GamePictures;
+pub use look::{Frame, Head, Look};
 
 /// Errors are texts for the log.
 type Result<T> = std::result::Result<T, String>;

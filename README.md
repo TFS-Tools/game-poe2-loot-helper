@@ -40,7 +40,7 @@ The app has a **How to use** page with the steps; in short:
 5. Optional: **follow a guide** (*Target build*) and **ask an AI assistant** (*AI connection*).
 
 <p align="center">
-  <img src="docs/images/item-check.png" width="320" alt="Item check overlay: a ring compared in both ring slots, with DPS and effective HP change and a resistance warning">
+  <img src="docs/images/item-check.png" width="480" alt="Item check: a box beside the item card with the effect of each modifier, and a box below it with the verdict and all other changes">
   &nbsp;
   <img src="docs/images/upgrades.png" width="520" alt="Upgrades page: budget, weighting and slots, and trade listings calculated in the build">
 </p>
@@ -159,8 +159,13 @@ resistances …; a unique: that unique).
 
 ## Item check
 
-Hover over an item in game and press the hotkey (default **Alt+D**, changeable on the *Item check* page). The
-overlay answers within a fraction of a second:
+Hover over an item in game and press the hotkey (default **Alt+D**, changeable on the *Item check* page). When you
+release the keys, two boxes attach to the item card of the game, in the look of the item's rarity:
+
+- **Beside the card:** what each modifier gives you, in the same row as the modifier (▲ +230 Life, ▼ −420 DPS).
+- **Above or below the card**, as wide as the card: the verdict and all other information.
+
+Each box goes to the side with more free space. The boxes show only values that change:
 
 - **Verdict:** better for your build, worse, a trade-off or about the same – from the change in basic damage and
   advanced damage of your main skill and in your effective health pool, calculated by Path of Building with the item in the slot.
@@ -169,9 +174,9 @@ overlay answers within a fraction of a second:
 - **Changes:** life, energy shield, mana, resistances, max physical hit, evasion, armour,
   deflection, free spirit and attributes. Rings are checked in both slots (best first), weapons in the weapon set
   your build uses.
-- **Each modifier:** what every modifier of the item gives you (▲ +230 Life, ▼ −420 DPS), below that what you lose with
-  the item you wear, and the DPS change of each skill. Path of Building calculates the item with and without the
-  modifier. Modifiers that do not fit your character (attack or spell, attributes) are dimmed.
+- **Each modifier:** Path of Building calculates the item with and without the modifier, also for the item you wear
+  (what you lose), and the DPS change of each skill. Modifiers that do not fit your character (attack or spell,
+  attributes) are dimmed.
 - **Equip in my build** puts the item into the local copy of your build – no new import needed. The character page
   shows "1 item changed since" with a *Reset* button; local items are applied on top of every load and kept after a
   poe.ninja refresh until poe.ninja has seen the change.
@@ -179,9 +184,12 @@ overlay answers within a fraction of a second:
   mod weighted for your build, only items scoring higher than what you wear, best first; weighting and budget as on
   the *Upgrades* page. Sign in on the trade site there; the app sends no trade request for it.
 
-The overlay appears beside the item and closes when you move the mouse away (you can still move onto it to click). If
-you prefer it to stay open until you close it (× or Esc) and to remember its position, switch this on the *Item check*
-page.
+The overlay closes when you move the mouse away (you can still move onto it to click). If you prefer it to stay open
+until you close it (✕), switch this on the *Item check* page. The overlay never takes the keyboard from the game.
+
+To find the item card, the app looks at the picture of the game on the screen. It does this only while the overlay is
+open, and it does not save or send the picture. The frames and the font come from the installed game. If the app does
+not find the card, one box with all information appears beside the item.
 
 ## Character page
 

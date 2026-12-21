@@ -85,13 +85,21 @@ local function pickStats(output)
 	return res
 end
 
+-- PoB keeps a rolled value as a range and a position in it: "+(26-29) to Armour" → "+26 to Armour".
+local function shownLine(ml)
+	if ml.range and ml.line:find("%(%-?[%d%.]+%-%-?[%d%.]+%)") then
+		return itemLib.applyRange(ml.line, ml.range, nil, ml.corruptedRange)
+	end
+	return ml.line
+end
+
 -- Item text lines as the game shows them, grouped by kind.
 local function modLines(item)
 	local lines = {}
 	local function add(list, kind)
 		for _, ml in ipairs(list or {}) do
 			if ml.line and ml.line ~= "" then
-				lines[#lines + 1] = { text = ml.line, kind = kind, inactive = ml.modList == nil or nil }
+				lines[#lines + 1] = { text = shownLine(ml), kind = kind, inactive = ml.modList == nil or nil }
 			end
 		end
 	end
@@ -549,7 +557,7 @@ function handlers.effects(req)
 	local function each(list, kind)
 		for _, ml in ipairs(list or {}) do
 			if ml.line and ml.line ~= "" then
-				local entry = { text = ml.line, kind = kind, inactive = (ml.modList == nil or ml.extra ~= nil) or nil, without = res.full }
+				local entry = { text = shownLine(ml), kind = kind, inactive = (ml.modList == nil or ml.extra ~= nil) or nil, without = res.full }
 				if not entry.inactive and not ml.disabled then
 					-- "extra" as well: PoB still adds an item's bonus to socketed runes for a line that is only disabled.
 					ml.disabled, ml.extra = true, "off"

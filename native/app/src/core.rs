@@ -14,7 +14,7 @@ use engine::{
     Engine,
 };
 use logic::{economy::CurrencyRates, trade::TradeClient};
-use pictures::GamePictures;
+use pictures::{GamePictures, Look};
 use serde_json::json;
 use std::{
     io::Write,
@@ -64,9 +64,10 @@ pub enum Update {
 #[derive(Clone, Debug, Default)]
 pub struct Check {
     pub item: ItemInfo,
+    /// The item's text from the game.
+    pub text: String,
     pub verdicts: Vec<SlotVerdict>,
     pub main_skill: Option<String>,
-    pub ms: u64,
     /// Per verdict: how the item fits the target build.
     pub fits: Vec<Option<Fit>>,
     pub effects: ItemEffects,
@@ -112,6 +113,8 @@ pub struct Core {
     state: Mutex<Arc<State>>,
     pub engine: Engine,
     pub pictures: OnceLock<GamePictures>,
+    /// Frames and font of the game's item cards; None: they could not be read.
+    pub look: OnceLock<Option<Look>>,
     pub ctx: OnceLock<egui::Context>,
     pub overlay: OnceLock<overlay::Handle>,
     web: Arc<dyn Http>,
@@ -120,7 +123,7 @@ pub struct Core {
     watch: Mutex<pobfile::Watch>,
     /// What the app itself wrote last, to tell its own saves from changes by the AI connection.
     written: Mutex<String>,
-    content: Mutex<Option<Content>>,
+    pub content: Mutex<Option<Content>>,
     item_text: Mutex<Option<String>>,
     checking: AtomicBool,
     /// Counts item checks and changes to the build: effects calculated for an older state are dropped.
@@ -182,6 +185,7 @@ impl Core {
             pictures: OnceLock::new(),
             ctx: OnceLock::new(),
             overlay: OnceLock::new(),
+            look: OnceLock::new(),
             trade: Mutex::new(TradeClient::new(web.clone())),
             web,
             rates: Mutex::default(),
@@ -282,6 +286,14 @@ impl Core {
     pub fn start(self: &Arc<Self>) {
         let core = self.clone();
         thread::spawn(move || core.first_load());
+        let core = self.clone();
+        thread::spawn(move || {
+            let look = Look::load();
+            if let Err(e) = &look {
+                log(&format!("frames of the item cards: {e}"));
+            }
+            let _ = core.look.set(look.ok());
+        });
         let core = self.clone();
         thread::spawn(move || loop {
             thread::sleep(Duration::from_secs(1));
@@ -618,6 +630,8 @@ impl Core {
     // ---------- Item check ----------
 
     fn show(&self, content: Content) {
+        // With the keys still down, the game shows its card in another size and can keep it open.
+        win::wait_for_release(&self.state().stored.settings.hotkey);
         *self.content.lock().unwrap() = Some(content.clone());
         if let Some(o) = self.overlay.get() {
             o.show(content);
@@ -629,7 +643,7 @@ impl Core {
         let mut content = self.content.lock().unwrap();
         let Some(Content::Check(c)) = content.as_mut() else { return false };
         f(c);
-        self.overlay.get().is_some_and(|o| o.update(Content::Check(c.clone())))
+        self.overlay.get().is_none_or(|o| o.update(Content::Check(c.clone())))
     }
 
     /// The hotkey: one press = one check.
@@ -688,9 +702,9 @@ impl Core {
         log(&format!("item check: {} in {ms} ms", cmp.item.name));
         self.show(Content::Check(Box::new(Check {
             item: cmp.item,
+            text: text.into(),
             verdicts,
             main_skill: ov.main_skill.clone(),
-            ms,
             fits,
             effects: ItemEffects { slot: slot.clone(), pending: true, ..Default::default() },
             ..Default::default()

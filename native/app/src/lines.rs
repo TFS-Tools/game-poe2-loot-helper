@@ -1,0 +1,74 @@
+//! The lines of an item's text that the game shows as rows on its item card.
+use pictures::without_ranges;
+
+/// Everything below the item level: modifiers, and other text that does no harm. In the order of the card.
+pub fn card_lines(text: &str) -> Vec<String> {
+    let parts = text.split("--------");
+    let below: Vec<&str> = if text.contains("Item Level:") { parts.skip_while(|p| !p.contains("Item Level:")).skip(1).collect() } else { parts.skip(1).collect() };
+    let mut lines = Vec::new();
+    let mut reminder = false;
+    for line in below.into_iter().flat_map(str::lines).map(str::trim) {
+        // "(Reminder text in brackets, on several lines)"
+        reminder |= line.starts_with('(');
+        if !(reminder || line.is_empty() || line.starts_with('{')) {
+            lines.push(clean(line).to_string());
+        }
+        reminder &= !line.ends_with(')');
+    }
+    lines
+}
+
+/// Without the notes that are only in the copied text: "+10 to Strength (implicit)", "… — Unscalable Value".
+fn clean(line: &str) -> &str {
+    let line = line.split(" — ").next().unwrap_or(line).trim_end();
+    let note = line.rfind(" (").filter(|&at| line.ends_with(')') && line[at + 2..line.len() - 1].chars().all(|c| c.is_ascii_lowercase() || c == ' '));
+    note.map_or(line, |at| &line[..at])
+}
+
+fn key(text: &str) -> String {
+    without_ranges(clean(text)).to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn without_numbers(text: &str) -> String {
+    text.chars().filter(|c| !(c.is_ascii_digit() || "+-.".contains(*c))).collect()
+}
+
+/// For each modifier the number of its line; each line belongs to one modifier only.
+pub fn lines_of<'a>(modifiers: impl Iterator<Item = &'a str>, lines: &[String]) -> Vec<Option<usize>> {
+    let lines: Vec<String> = lines.iter().map(|l| key(l)).collect();
+    let wanted: Vec<String> = modifiers.map(key).collect();
+    let mut used = vec![false; lines.len()];
+    let mut found = vec![None; wanted.len()];
+    for exact in [true, false] {
+        for (want, found) in wanted.iter().zip(&mut found).filter(|f| f.1.is_none()) {
+            let same = |l: &String| if exact { l == want } else { without_numbers(l) == without_numbers(want) };
+            if let Some(i) = (0..lines.len()).find(|&i| !used[i] && same(&lines[i])) {
+                used[i] = true;
+                *found = Some(i);
+            }
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HELMET: &str = "Item Class: Helmets\nRarity: Rare\nDread Horn\nLavish Crown\n--------\nArmour: 241 (augmented)\nEnergy Shield: 69 (augmented)\n--------\nRequires: Level 54, 42 Str, 42 Int\n--------\nItem Level: 59\n--------\n+10 to Strength (implicit)\n--------\n{ Prefix Modifier \"Blessed\" (Tier: 1) — Defences }\n+90(86-102) to Armour\n+26(26-29) to maximum Energy Shield\n(Reminder about\nenergy shield)\n{ Suffix Modifier \"of Plunder\" (Tier: 2) }\n12(11-14)% increased Rarity of Items found — Unscalable Value\n--------\nCorrupted";
+
+    #[test]
+    fn takes_the_rows_of_the_card_in_order() {
+        assert_eq!(card_lines(HELMET), ["+10 to Strength", "+90(86-102) to Armour", "+26(26-29) to maximum Energy Shield", "12(11-14)% increased Rarity of Items found", "Corrupted"]);
+        assert_eq!(card_lines("Rarity: Rare\nA\nB\n--------\n+5 to Armour"), ["+5 to Armour"]);
+    }
+
+    #[test]
+    fn finds_the_line_of_each_modifier() {
+        let lines = card_lines(HELMET);
+        let mods = ["12% increased Rarity of Items found", "+26 to maximum Energy Shield", "+91 to Armour", "Something else"];
+        assert_eq!(lines_of(mods.into_iter(), &lines), [Some(3), Some(2), Some(1), None]);
+        let twice = ["+5 to Armour".to_string(), "+5 to Armour".to_string()];
+        assert_eq!(lines_of(["+5 to Armour"; 3].into_iter(), &twice), [Some(0), Some(1), None]);
+    }
+}

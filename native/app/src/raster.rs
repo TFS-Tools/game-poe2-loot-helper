@@ -43,29 +43,31 @@ impl Raster {
     }
 
     /// Pixels as Windows wants them: blue, green, red, alpha, with the colours multiplied by alpha.
-    pub fn draw(&self, shapes: &[ClippedPrimitive], scale: f32, width: usize, height: usize) -> Vec<u8> {
+    /// `from`: the upper left corner of the picture.
+    pub fn draw(&self, shapes: &[ClippedPrimitive], scale: f32, from: (f32, f32), width: usize, height: usize) -> Vec<u8> {
         let mut out = vec![[0f32; 4]; width * height];
         for ClippedPrimitive { clip_rect, primitive } in shapes {
             let Primitive::Mesh(mesh) = primitive else { continue };
             let Some(texture) = self.textures.get(&mesh.texture_id) else { continue };
             let clip = [
-                (clip_rect.min.x * scale).round().max(0.0) as usize,
-                (clip_rect.min.y * scale).round().max(0.0) as usize,
-                ((clip_rect.max.x * scale).round().max(0.0) as usize).min(width),
-                ((clip_rect.max.y * scale).round().max(0.0) as usize).min(height),
+                (clip_rect.min.x * scale - from.0).round().max(0.0) as usize,
+                (clip_rect.min.y * scale - from.1).round().max(0.0) as usize,
+                ((clip_rect.max.x * scale - from.0).round().max(0.0) as usize).min(width),
+                ((clip_rect.max.y * scale - from.1).round().max(0.0) as usize).min(height),
             ];
             for t in mesh.indices.as_chunks::<3>().0 {
-                triangle(mesh, [t[0], t[1], t[2]].map(|i| i as usize), texture, scale, clip, &mut out, width);
+                triangle(mesh, [t[0], t[1], t[2]].map(|i| i as usize), texture, scale, from, clip, &mut out, width);
             }
         }
         out.iter().flat_map(|p| [p[2], p[1], p[0], p[3]].map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)).collect()
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 /// Fills the pixels whose centre is inside. Edges belong to one of two neighbours only, so no pixel is drawn twice.
-fn triangle(mesh: &Mesh, index: [usize; 3], tex: &Texture, scale: f32, clip: [usize; 4], out: &mut [[f32; 4]], width: usize) {
+fn triangle(mesh: &Mesh, index: [usize; 3], tex: &Texture, scale: f32, from: (f32, f32), clip: [usize; 4], out: &mut [[f32; 4]], width: usize) {
     let mut v = index.map(|i| &mesh.vertices[i]);
-    let p = |i: usize, v: &[&eframe::egui::epaint::Vertex; 3]| (v[i].pos.x * scale, v[i].pos.y * scale);
+    let p = |i: usize, v: &[&eframe::egui::epaint::Vertex; 3]| (v[i].pos.x * scale - from.0, v[i].pos.y * scale - from.1);
     let edge = |a: (f32, f32), b: (f32, f32), x: f32, y: f32| (b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0);
     let mut area = edge(p(0, &v), p(1, &v), p(2, &v).0, p(2, &v).1);
     if area < 0.0 {

@@ -38,6 +38,10 @@ fn calculates_like_path_of_building() {
     let part = engine.effects("Ring 1", "gained", &ring).unwrap();
     assert_eq!(part.mods.len(), ov.worn("Ring 1").unwrap().mods.len());
     assert!(!engine.skill_effects("Ring 1", &ring).unwrap().is_empty());
+    // Copied with the possible range: shown with the value of the item.
+    let rolled = "Item Class: Rings\nRarity: Rare\nTest Loop\nSapphire Ring\n--------\nItem Level: 60\n--------\n{ Prefix Modifier \"Virile\" (Tier: 3) }\n+80(70-84) to maximum Life\n";
+    let part = engine.effects("Ring 1", "gained", rolled).unwrap();
+    assert!(part.mods.iter().any(|m| m.text == "+80 to maximum Life"), "{:?}", part.mods.iter().map(|m| &m.text).collect::<Vec<_>>());
     assert!(engine.compare("Item Class: X\nRarity: Currency\nDivine Orb").unwrap_err().contains("does not know this item base"));
 
     let equips = [EquipRecord { slot: "Ring 2".into(), item_text: ring, name: "r".into(), at: String::new() }];

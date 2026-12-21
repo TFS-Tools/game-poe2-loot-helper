@@ -111,7 +111,7 @@ impl App {
         if self.applied.as_ref() != Some(&s.theme) {
             s.theme.apply(&ctx);
             if self.applied.as_ref().map(|t| &t.font) != Some(&s.theme.font) {
-                ctx.set_fonts(s.theme.fonts());
+                ctx.set_fonts(s.theme.fonts(None));
             }
             ctx.set_zoom_factor(s.theme.text_size);
             self.applied = Some(s.theme.clone());
@@ -372,7 +372,7 @@ impl App {
             head(ui, t, "In game", "");
             rich(ui, t, "Hover over an item and press the hotkey. The overlay says whether it is **better, worse or a trade-off** for your build, with warnings first.");
             rich(ui, t, "**Basic damage** is what the hits of one projectile do, without charges, Rage and ailments. **Advanced damage** has maximum charges and Rage, and adds ignite, poison, bleeding and other damage.");
-            rich(ui, t, "Below that: what **each modifier** gives you, what you lose with the item you wear, and the damage of each skill. Modifiers that do not fit your character are dimmed.");
+            rich(ui, t, "The overlay attaches to the item card of the game: **beside** it what each modifier gives you, in the same row; **above or below** it the verdict, all other changes, what you lose with the item you wear, and the damage of each skill. It opens when you release the keys.");
             let stays = s.stored.settings.overlay_stays;
             if switch(ui, t, !stays, "Show beside the item and close when the mouse moves away").clicked() {
                 if let Some(o) = self.core.overlay.get() {
@@ -382,7 +382,7 @@ impl App {
             }
             if stays {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("The overlay stays open until you close it. Drag it anywhere – it remembers the place.").size(12.0).color(t.faint()));
+                    ui.label(RichText::new("The overlay stays open until you close it. You can drag it anywhere.").size(12.0).color(t.faint()));
                     if link(ui, "Reset place", 12.0, t.muted()).clicked() {
                         self.core.change_stored(|s| s.settings.overlay_position = None);
                         self.core.notify("The overlay appears next to the mouse again.", Tone::Good);

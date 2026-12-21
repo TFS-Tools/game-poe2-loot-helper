@@ -193,7 +193,8 @@ impl Theme {
     }
 
     /// The fonts of Windows: nothing to ship, and the text looks as in other programs.
-    pub fn fonts(&self) -> FontDefinitions {
+    /// `game`: the font of the game's item cards, used for the overlay unless the user chose a font.
+    pub fn fonts(&self, game: Option<&[u8]>) -> FontDefinitions {
         let dir = PathBuf::from(std::env::var_os("WINDIR").unwrap_or("C:\\Windows".into())).join("Fonts");
         let own = self.font.trim();
         let regular: Vec<&str> = [own, "segoeui.ttf", "arial.ttf"].into_iter().filter(|f| !f.is_empty() && !f.contains(['/', '\\'])).collect();
@@ -216,7 +217,12 @@ impl Theme {
         let list = |first: Option<String>| first.into_iter().chain(regular.clone()).chain(symbols.clone()).collect::<Vec<_>>();
         defs.families.insert(FontFamily::Proportional, list(None));
         defs.families.insert(FontFamily::Monospace, list(None));
-        defs.families.insert(FontFamily::Name("bold".into()), list(bold));
+        defs.families.insert(FontFamily::Name("bold".into()), list(bold.clone()));
+        let game = game.filter(|_| own.is_empty()).map(|data| {
+            defs.font_data.insert("game".into(), Arc::new(FontData::from_owned(data.to_vec())));
+            "game".to_string()
+        });
+        defs.families.insert(FontFamily::Name("game".into()), list(game.or(bold)));
         defs
     }
 }
@@ -224,6 +230,11 @@ impl Theme {
 /// Semibold text.
 pub fn bold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("bold".into()))
+}
+
+/// Text as on the game's item cards.
+pub fn game(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("game".into()))
 }
 
 /// The colour with this share of its strength (0…1).

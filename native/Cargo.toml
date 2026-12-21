@@ -3,7 +3,7 @@ members = ["base", "engine", "logic", "pictures", "mcp", "app"]
 resolver = "2"
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 license = "MIT"
 
@@ -20,6 +20,10 @@ regex = { version = "1", default-features = false, features = ["std", "perf", "u
 # Dependencies stay fast in tests.
 [profile.dev.package."*"]
 opt-level = 2
+
+# The search for the item card goes through many pixels.
+[profile.dev.package.pictures]
+opt-level = 3
 
 [profile.release]
 opt-level = 3

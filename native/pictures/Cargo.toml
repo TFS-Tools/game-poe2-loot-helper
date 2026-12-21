@@ -7,6 +7,8 @@ license.workspace = true
 [dependencies]
 base.workspace = true
 serde_json.workspace = true
+ab_glyph = "0.2"
+bcdec_rs = "0.2"
 oozextract = "0.5"
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Registry"] }
 
