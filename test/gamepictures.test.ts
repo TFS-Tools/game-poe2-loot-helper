@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { ddsToPng } from '../src/icons/dds';
 import { choosePicture, type ArtTables } from '../src/icons/art';
 import { GameTable } from '../src/icons/table';
-import { parseSteamLibraries } from '../src/main/gamedir';
 import { GamePictures } from '../src/main/gamepictures';
 
 /** Uncompressed DDS as the game stores item pictures (RGBA, 148-byte header). */
@@ -71,10 +70,6 @@ describe('game pictures', () => {
     expect(t.ref(8)).toEqual([7, null]);
     expect(() => t.text(20)).toThrow(/layout/);
     expect(() => new GameTable(rows)).toThrow(/format/);
-  });
-
-  it('reads Steam library folders', () => {
-    expect(parseSteamLibraries('"libraryfolders"\n{\n "0"\n {\n  "path"\t\t"C:\\\\Program Files (x86)\\\\Steam"\n }\n "1"\n {\n  "path"\t\t"D:\\\\Games"\n }\n}')).toEqual(['C:\\Program Files (x86)\\Steam', 'D:\\Games']);
   });
 });
 

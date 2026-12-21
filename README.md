@@ -168,8 +168,8 @@ The character page is laid out like a character profile on poe.ninja:
 
 - **Header:** league, character, level and class, account, when poe.ninja last fetched the character, buttons to
   copy the build code for Path of Building, paste a code or refresh.
-- **Equipment** in the in-game arrangement with item pictures (read from the installed game; without the
-  Steam version of the game the item names are shown instead), weapon set I/II toggle, flasks and charms, jewels. Hovering an item shows its
+- **Equipment** in the in-game arrangement with item pictures (read from the installed game – Steam, Epic or
+  GGG's own launcher, found via the registry; without the game the item names are shown instead), weapon set I/II toggle, flasks and charms, jewels. Hovering an item shows its
   modifiers like the in-game tooltip.
 - **Stats column:** character (attributes, movement speed, rarity, charges), defensive (life, ES, mana, spirit,
   armour, evasion, deflection, resistances, effective HP, max hit per damage type), recovery (regen, leech,

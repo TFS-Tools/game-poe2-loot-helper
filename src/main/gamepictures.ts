@@ -53,7 +53,7 @@ export class GamePictures {
 export function pictureReader(script: string, log: (line: string) => void): ReadPictures {
   return async (items) => {
     const dir = await findGameDir();
-    if (!dir) throw new Error('Path of Exile 2 was not found (only the Steam version is supported)');
+    if (!dir) throw new Error('no Path of Exile 2 installation was found');
     const started = Date.now();
     const out = await new Promise<string>((resolve, reject) => {
       const child = spawn(process.execPath, [script, dir], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, timeout: TIMEOUT_MS });

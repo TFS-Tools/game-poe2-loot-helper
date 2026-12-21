@@ -1,23 +1,24 @@
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { decompressedBundleSize, decompressSliceInBundle, getFileInfo, readIndexBundle } from 'pathofexile-dat/bundles.js';
 import type { ArtTables } from './art';
+import { openGameSource, type GameSource } from './source';
 import { GameTable } from './table';
 
 /** Read-only access to the installed game's bundle files. */
 export class GameFiles {
   private constructor(
-    private dir: string,
+    private source: GameSource,
     private index: ReturnType<typeof readIndexBundle>,
   ) {}
 
   static async open(gameDir: string): Promise<GameFiles> {
-    const dir = join(gameDir, 'Bundles2');
-    const packed = await readFile(join(dir, '_.index.bin'));
+    const source = await openGameSource(gameDir);
+    const packed = await source.read('_.index.bin');
     const raw = new Uint8Array(decompressedBundleSize(packed));
     decompressSliceInBundle(packed, 0, raw);
-    return new GameFiles(dir, readIndexBundle(raw));
+    return new GameFiles(source, readIndexBundle(raw));
   }
+
+  close = () => this.source.close();
 
   private info(path: string) {
     return getFileInfo(path.toLowerCase(), this.index.bundlesInfo, this.index.filesInfo);
@@ -29,7 +30,7 @@ export class GameFiles {
     const info = this.info(path);
     if (!info) throw new Error(`${path} is not in the game files`);
     const out = new Uint8Array(info.size);
-    decompressSliceInBundle(await readFile(join(this.dir, info.bundle)), info.offset, out);
+    decompressSliceInBundle(await this.source.read(info.bundle), info.offset, out);
     return out;
   }
 }

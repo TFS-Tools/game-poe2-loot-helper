@@ -24,6 +24,7 @@ async function main() {
       errors.push(err instanceof Error ? err.message : String(err));
     }
   }
+  await game.close();
   process.stdout.write(JSON.stringify({ pictures, errors }));
 }
 
