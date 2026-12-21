@@ -359,6 +359,8 @@ struct Side {
     others: Vec<ModEffect>,
     /// The first of `others` that belongs to the worn item.
     lost: usize,
+    /// The slot has no item yet.
+    empty: bool,
     ready: bool,
 }
 
@@ -366,7 +368,7 @@ impl Side {
     fn new(card: &Card, c: &Check, net: Net, ready: bool) -> Self {
         let lines = card_lines(&c.text);
         let found = lines_of(net.rows.iter().map(|m| m.text.as_str()), &lines);
-        let mut side = Side { rows: Vec::new(), modifiers: None, others: Vec::new(), lost: 0, ready };
+        let mut side = Side { rows: Vec::new(), modifiers: None, others: Vec::new(), lost: 0, empty: c.verdicts.first().is_some_and(|v| v.replaces.is_none()), ready };
         for (m, line) in net.rows.into_iter().zip(found) {
             match line.and_then(|i| row_place(card, &lines, i)) {
                 Some(y) => {
@@ -531,7 +533,7 @@ fn side_box(ui: &Ui, card: &Card, side: &Side, worn: Option<&Worn>, left: bool, 
     s.back(ui, Rect::from_min_max(head.left_bottom(), whole.max));
     let double = head.height() > (SINGLE_HEIGHT + DOUBLE_HEIGHT) / 2.0;
     s.head(ui, head, double);
-    title(ui, head.center(), "If you switch", if double { 19.0 } else { 16.0 }, s.name, width - if double { 100.0 } else { 62.0 });
+    title(ui, head.center(), if side.empty { "If you equip" } else { "If you switch" }, if double { 19.0 } else { 16.0 }, s.name, width - if double { 100.0 } else { 62.0 });
 
     let inner = whole.shrink2(vec2(pad, 0.0));
     // The bars of the game, at the same height as on its card.
@@ -689,19 +691,24 @@ fn worn_box(ui: &Ui, card: &Card, item: &ItemInfo, worn: &Worn, slot: &str, side
 fn choose(ui: &mut Ui, c: &Choice, s: &Style, actions: &mut Vec<Action>) {
     centered(ui, &[("Compare it with which item?".into(), s.text)], TEXT);
     ui.add_space(2.0);
-    for worn in &c.slots {
+    let filled = c.slots.iter().map(|j| (&j.slot, Some(&j.item)));
+    for (slot_id, worn) in filled.chain(c.empty.iter().map(|slot| (slot, None))) {
         let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 27.0), Sense::click());
         let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
         let (fill, line) = if r.hovered() { (s.t.hover(), s.t.accent_bright()) } else { (s.t.raised(), s.t.border()) };
         ui.painter().rect(rect, s.t.small_radius(), fill, Stroke::new(1.0, line), StrokeKind::Inside);
-        let slot = slot_name(&worn.slot);
+        let slot = slot_name(slot_id);
         let slot = ui.painter().layout_no_wrap(format!("{}{}", slot[..1].to_uppercase(), &slot[1..]), game(TEXT - 1.0), s.muted);
         let from = rect.left() + 10.0 + slot.size().x + 10.0;
         ui.painter().galley(pos2(rect.left() + 10.0, rect.center().y - slot.size().y / 2.0), slot, s.muted);
-        let color = if worn.item.rarity == Rarity::Normal { s.text } else { s.t.rarity(worn.item.rarity) };
-        title(ui, pos2((from + rect.right() - 10.0) / 2.0, rect.center().y), worn.item.short_name(), TEXT, color, rect.right() - 10.0 - from);
+        let (name, color) = match worn {
+            None => ("empty", s.muted),
+            Some(i) if i.rarity == Rarity::Normal => (i.short_name(), s.text),
+            Some(i) => (i.short_name(), s.t.rarity(i.rarity)),
+        };
+        title(ui, pos2((from + rect.right() - 10.0) / 2.0, rect.center().y), name, TEXT, color, rect.right() - 10.0 - from);
         if r.clicked() {
-            actions.push(Action::Pick(worn.slot.clone()));
+            actions.push(Action::Pick(slot_id.clone()));
         }
     }
 }
@@ -1097,7 +1104,7 @@ mod tests {
             ..Default::default()
         };
         let other = |t: &str| ModEffect { text: t.into(), ..Default::default() };
-        let side = Side { rows: Vec::new(), modifiers: None, others: ["+9 to Strength", "Evasion Rating", "+30% to Fire Resistance"].map(other).to_vec(), lost: 1, ready: true };
+        let side = Side { rows: Vec::new(), modifiers: None, others: ["+9 to Strength", "Evasion Rating", "+30% to Fire Resistance"].map(other).to_vec(), lost: 1, empty: false, ready: true };
         let places: Vec<_> = Worn::new(&c, &Check { text: text.into(), ..Default::default() }, &worn, &side).lines.into_iter().map(|l| l.2).collect();
         assert_eq!(places, [Place::Row(70.0), Place::Lost(1), Place::Row(120.0), Place::Rest, Place::Lost(2), Place::Rest]);
     }

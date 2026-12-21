@@ -174,11 +174,17 @@ pub fn added_damage(basic: &DamageChange, advanced: &DamageChange) -> DamageChan
     DamageChange { before, after, pct: pct(after, before) }
 }
 
-/// All slots the item fits, best first.
+/// All slots the item fits, best first; an empty slot before an equal one.
 pub fn judge_item(c: &Comparison) -> Vec<SlotVerdict> {
     let mut out: Vec<_> = c.slots.iter().map(|s| SlotVerdict { properties: compare_properties(&c.item.properties, &s.worn), ..judge_slot(&c.before, c.damage.as_ref(), s) }).collect();
-    out.sort_by(|a, b| b.score.total_cmp(&a.score));
+    out.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| (a.replaces.is_some(), &a.slot).cmp(&(b.replaces.is_some(), &b.slot))));
     out
+}
+
+/// One empty slot is enough: the others would show the same again.
+pub fn one_empty_slot(verdicts: &mut Vec<SlotVerdict>) {
+    let mut seen = false;
+    verdicts.retain(|v| v.replaces.is_some() || !std::mem::replace(&mut seen, true));
 }
 
 pub fn verdict_text(kind: VerdictKind) -> &'static str {
@@ -194,6 +200,18 @@ pub fn verdict_text(kind: VerdictKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_slots_come_first_and_only_once() {
+        let slot = |slot: &str, replaces: Option<&str>| SlotComparison { slot: slot.into(), replaces: replaces.map(Into::into), after: before(), ..Default::default() };
+        let item = base::types::ItemInfo { properties: Stats::from([("Armour", 50.0)]), ..Default::default() };
+        let c = Comparison { item, before: before(), slots: vec![slot("C", Some("x")), slot("B", None), slot("A", None)], ..Default::default() };
+        let mut out = judge_item(&c);
+        one_empty_slot(&mut out);
+        assert_eq!(out.iter().map(|v| v.slot.as_str()).collect::<Vec<_>>(), ["A", "C"]);
+        // All of the item is new.
+        assert_eq!(out[0].properties[0].delta, 50.0);
+    }
 
     fn before() -> Stats {
         Stats::from([

@@ -85,6 +85,8 @@ pub struct Choice {
     pub item: ItemInfo,
     pub text: String,
     pub slots: Vec<Jewel>,
+    /// Slots without an item that it can go into too.
+    pub empty: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -760,7 +762,7 @@ impl Core {
             let filled = self.engine.filled_slots(text).map_err(problem)?;
             if filled.slots.len() > 1 {
                 log(&format!("item check: {} fits {} filled slots", filled.item.name, filled.slots.len()));
-                self.show(Content::Choose(Box::new(Choice { item: filled.item, text: text.into(), slots: filled.slots })));
+                self.show(Content::Choose(Box::new(Choice { item: filled.item, text: text.into(), slots: filled.slots, empty: filled.empty })));
                 return Ok(None);
             }
         }
@@ -770,7 +772,7 @@ impl Core {
         }
         .map_err(problem)?;
         if cmp.slots.is_empty() && text.lines().any(|l| l.trim() == "Item Class: Jewels") {
-            return Err(Stop::AboutItem("There is no jewel in your passive tree to compare with.".into(), cmp.item.rarity));
+            return Err(Stop::AboutItem("Your passive tree has no jewel socket for it.".into(), cmp.item.rarity));
         }
         if cmp.slots.is_empty() {
             return Err(Stop::NothingToCheck(format!("{} does not go into any equipment slot", cmp.item.short_name())));
@@ -780,7 +782,8 @@ impl Core {
             // For the AI connection (get_last_item_check): only the item text and the time, only on this computer.
             let _ = store::write_file(&store::last_item_file(), &json!({"text": text, "at": now_iso()}).to_string());
         }
-        let verdicts = logic::verdict::judge_item(&cmp);
+        let mut verdicts = logic::verdict::judge_item(&cmp);
+        logic::verdict::one_empty_slot(&mut verdicts);
         let fits = verdicts.iter().map(|v| logic::targets::fit_for_slot(state.target.as_deref()?, &v.slot, &cmp.item)).collect();
         let slot = verdicts[0].slot.clone();
         log(&format!("item check: {} in {ms} ms", cmp.item.name));

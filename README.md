@@ -193,6 +193,8 @@ Each box goes to the side with more free space. The boxes show only values that 
 - **More than one slot:** if the item fits several slots that have an item (rings, main hand and off hand, both weapon
   sets, charms, jewels), the app first asks which item to compare it with. Click the item. Weapons of the other set are
   calculated with that set.
+- **Empty slot:** if you wear nothing there, both boxes show what the item adds. The small box then has the title
+  "If you equip". Jewels are compared with your worn jewels; free sockets count only if you have no jewel.
 - **Each modifier:** Path of Building calculates the item with and without the modifier, also for the item you wear
   (what you lose), and the DPS change of each skill. Modifiers that do not fit your character (attack or spell,
   attributes) are dimmed.

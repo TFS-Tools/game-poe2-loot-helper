@@ -641,25 +641,42 @@ end
 -- Can this item go into this slot now?
 local function fits(item, slotName, slot)
 	local itemsTab = build.itemsTab
-	-- Of the jewel sockets only those of the passive tree with a jewel in them.
+	-- Of the jewel sockets only those of the passive tree with a jewel in them; without any jewel the free ones.
 	local inUse = not isJewelSlot(slotName)
-		or itemsTab.items[slot.selItemId] ~= nil and (not slot.nodeId or build.spec.allocNodes[slot.nodeId] ~= nil)
+	if not inUse then
+		local allocated = slot.nodeId and build.spec.allocNodes[slot.nodeId] ~= nil
+		if itemsTab.items[slot.selItemId] then
+			inUse = allocated or not slot.nodeId
+		elseif allocated then
+			inUse = true
+			for name, other in pairs(itemsTab.slots) do
+				if isJewelSlot(name) and itemsTab.items[other.selItemId] and (not other.nodeId or build.spec.allocNodes[other.nodeId])
+					and itemsTab:IsItemValidForSlot(item, name) then
+					inUse = false
+				end
+			end
+		end
+	end
 	return itemsTab:IsItemValidForSlot(item, slotName) and not slot.inactive and inUse
 		and (slot.weaponSet or not slot.shown or slot.shown())
 end
 
--- The filled slots of both weapon sets that an item fits.
+-- The slots of both weapon sets that an item fits: the filled ones with the worn item, and the names of the empty ones.
 function handlers.slots(req)
 	local item = parseItem(req.itemText)
 	local itemsTab = build.itemsTab
-	local res = {}
+	local res, empty = {}, {}
 	for _, slot in ipairs(itemsTab.orderedSlots) do
 		local worn = itemsTab.items[slot.selItemId]
-		if worn and fits(item, slot.slotName, slot) then
-			res[#res + 1] = { slot = slot.slotName, item = describeItem(worn) }
+		if fits(item, slot.slotName, slot) then
+			if worn then
+				res[#res + 1] = { slot = slot.slotName, item = describeItem(worn) }
+			else
+				empty[#empty + 1] = slot.slotName
+			end
 		end
 	end
-	return { item = describeItem(item), slots = res }
+	return { item = describeItem(item), slots = res, empty = empty }
 end
 
 -- Compares an item (game copy text) against what is equipped: in one slot, or in every slot it fits.

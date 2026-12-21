@@ -269,12 +269,14 @@ pub struct SlotComparison {
     pub damage: Option<Damage>,
 }
 
-/// Answer of the engine command "slots": the filled slots that an item fits.
+/// Answer of the engine command "slots": the slots that an item fits.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct FilledSlots {
     pub item: ItemInfo,
     #[serde(default)]
     pub slots: Vec<Jewel>,
+    #[serde(default)]
+    pub empty: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

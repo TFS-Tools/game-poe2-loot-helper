@@ -114,7 +114,9 @@ fn test_data() -> PathBuf {
     std::env::set_var("LOOT_HELPER_TEST", "1");
     std::env::set_var("LOOT_HELPER_DATA", &dir);
     std::env::set_var("LOOT_HELPER_POB_BUILDS", dir.join("builds"));
-    let code = include_str!("../../fixtures/deadeye.code").trim();
+    // Another build for the pictures: a file with its code.
+    let own = std::env::var("LOOT_HELPER_CODE").ok().map(|f| std::fs::read_to_string(f).unwrap());
+    let code = own.as_deref().unwrap_or(include_str!("../../fixtures/deadeye.code")).trim();
     let source = serde_json::json!({"kind": "ninja", "account": "Tester-1234", "league": "league", "character": "Tester"});
     let saved = serde_json::json!({"build": {"code": code, "source": source, "importedAt": base::util::now_iso()}, "settings": {"hotkey": "Alt+D"}});
     std::fs::write(dir.join("loot-helper.json"), saved.to_string()).unwrap();

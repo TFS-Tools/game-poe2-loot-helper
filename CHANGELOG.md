@@ -21,6 +21,8 @@
   as on the checked item; what you lose is below, in the row of its effect.
 - Item check: if an item fits more than one filled slot (rings, main hand and off hand, both weapon sets, charms,
   jewels), the app first asks which item to compare it with. Weapons of the other set are calculated with that set.
+- Item check: for an empty slot, both boxes show what the item adds ("If you equip"), now also for a jewel if your
+  sockets are empty. Two empty slots of one kind are shown only once.
 - Right-click menu with Cut, Copy and Paste in the text boxes for the links and the font file.
 
 **Changed**

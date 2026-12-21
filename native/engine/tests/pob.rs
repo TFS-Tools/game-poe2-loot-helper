@@ -120,3 +120,49 @@ fn calculates_like_path_of_building() {
     println!("upgrade query {ms} ms");
     assert!(query["mods"].as_array().unwrap().len() > 5);
 }
+
+/// The build without the items in these slots, in every item set, and without its jewels.
+fn without_items(xml: &str, slots: &[&str]) -> String {
+    let mut out = String::new();
+    let mut rest = xml;
+    while let Some(i) = rest.find('<') {
+        let end = i + rest[i..].find('>').unwrap() + 1;
+        let tag = &rest[i..end];
+        let gone = tag.starts_with("<Socket ") || tag.starts_with("<Slot ") && slots.iter().any(|s| tag.contains(&format!("name=\"{s}\"")));
+        out += &rest[..if gone { i } else { end }];
+        rest = &rest[end..];
+        if gone && !tag.ends_with("/>") {
+            rest = &rest[rest.find("</").unwrap()..];
+            rest = &rest[rest.find('>').unwrap() + 1..];
+        }
+    }
+    out + rest
+}
+
+#[test]
+fn shows_what_an_item_adds_in_an_empty_slot() {
+    let engine = Engine::start(Arc::new(|l| println!("{l}")));
+    let xml = decode_build_code(include_str!("../../fixtures/deadeye.code")).unwrap();
+    let (ov, _) = engine.load(&xml, &[]).unwrap();
+    let raw = |slot: &str| ov.worn(slot).unwrap().raw.clone();
+    let jewel = "Item Class: Jewels\nRarity: Rare\nTest Heart\nEmerald\n--------\nItem Level: 60\n--------\n12% increased Attack Speed\n15% increased Evasion Rating\n";
+    // With jewels in the tree, the free sockets do not count.
+    assert!(engine.compare(jewel).unwrap().0.slots.iter().all(|s| s.replaces.is_some()));
+
+    let empty = without_items(&xml, &["Helmet", "Ring 1", "Ring 2", "Charm 1", "Weapon 1", "Weapon 2", "Weapon 1 Swap", "Weapon 2 Swap"]);
+    if let Ok(file) = std::env::var("LOOT_HELPER_CODE_OUT") {
+        std::fs::write(file, base::buildcode::encode_build_code(&empty)).unwrap();
+    }
+    engine.load(&empty, &[]).unwrap();
+    for (text, slot) in [(raw("Helmet"), "Helmet"), (raw("Ring 1"), "Ring 1"), (raw("Weapon 1 Swap"), "Weapon 1"), (jewel.into(), "Jewel")] {
+        assert!(engine.filled_slots(&text).unwrap().slots.is_empty(), "{slot}");
+        let (cmp, _) = engine.compare(&text).unwrap();
+        let first = cmp.slots.iter().find(|s| s.slot.starts_with(slot)).unwrap_or_else(|| panic!("{slot}: {:?}", cmp.slots));
+        assert!(cmp.slots.iter().all(|s| s.replaces.is_none()) && first.delta != Default::default(), "{slot}");
+        let gained = engine.effects(&first.slot, "gained", &text).unwrap();
+        assert!(!gained.mods.is_empty() && engine.effects(&first.slot, "lost", &text).unwrap().mods.is_empty(), "{slot}");
+    }
+    // Two charms are worn, and one place is free: all three are in the question.
+    let slots = engine.filled_slots(&raw("Charm 1")).unwrap();
+    assert!(slots.slots.len() == 2 && slots.empty == ["Charm 1"], "{:?}", slots.empty);
+}
