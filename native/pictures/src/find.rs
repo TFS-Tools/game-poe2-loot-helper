@@ -31,6 +31,10 @@ pub struct Found {
     pub head: f32,
     /// Middle of the row for each line of text; None = not on the card.
     pub rows: Vec<Option<f32>>,
+    /// The same for each property of the item ("Armour: 90").
+    pub properties: Vec<Option<f32>>,
+    /// Middle of each bar between two parts of the card.
+    pub bars: Vec<f32>,
     /// Distance of two rows.
     pub row: f32,
     /// The rows are without the possible ranges (Alt is not pressed).
@@ -164,7 +168,20 @@ impl Ends {
 
 pub struct Finder {
     ends: Vec<(Rarity, Ends)>,
+    /// The bars between the parts of a card.
+    bars: Vec<(Rarity, Shifted)>,
     font: Option<FontVec>,
+}
+
+/// Empty rows above and below a bar.
+const AROUND_BAR: u32 = 8;
+
+/// The bar as it is on a dark card, with some empty room above and below.
+fn bar(line: &Picture) -> Picture {
+    let empty = vec![0; (AROUND_BAR * line.width * 4) as usize];
+    let dark = line.rgba.as_chunks::<4>().0.iter().flat_map(|c| [0, 1, 2, 3].map(|i| if i < 3 { (u16::from(c[i]) * u16::from(c[3]) / 255) as u8 } else { 255 }));
+    let rgba = empty.iter().copied().chain(dark).chain(empty.iter().copied()).collect();
+    Picture { width: line.width, height: line.height + 2 * AROUND_BAR, rgba }
 }
 
 impl Finder {
@@ -173,12 +190,13 @@ impl Finder {
             let f = look.frame(r);
             [&f.double, &f.single].into_iter().flat_map(move |h| [0, CUT].map(|cut| (r, Ends::new(h, cut))))
         });
-        Finder { ends: ends.collect(), font: FontVec::try_from_vec(look.font.clone()).ok() }
+        let bars = [Rarity::Normal, Rarity::Magic, Rarity::Rare, Rarity::Unique].map(|r| (r, Shifted::new(&bar(&look.frame(r).line))));
+        Finder { ends: ends.collect(), bars: bars.into(), font: FontVec::try_from_vec(look.font.clone()).ok() }
     }
 
     /// The best place for the card of an item of this rarity that the mouse (in small pixels) points at; see
-    /// `Found::sure`. `lines`: the item's text.
-    pub fn find(&self, s: &Small, rarity: Rarity, mouse: (f32, f32), lines: &[String]) -> Option<Found> {
+    /// `Found::sure`. `lines`: the modifiers of the item, `properties`: what is above them.
+    pub fn find(&self, s: &Small, rarity: Rarity, mouse: (f32, f32), lines: &[String], properties: &[String]) -> Option<Found> {
         let rarity = if rarity == Rarity::Relic { Rarity::Unique } else { rarity };
         let mut all: Vec<Found> = self.ends.iter().filter(|(r, _)| *r == rarity).flat_map(|(_, e)| titles(s, e, mouse)).collect();
         all.sort_by(|a, b| b.title.total_cmp(&a.title));
@@ -201,6 +219,13 @@ impl Finder {
         }
         let last = found.rows.iter().flatten().fold(found.head + ROW, |a, b| a.max(*b));
         found.bottom = lower_edge(s, &found, last + ROW * 0.5).unwrap_or(last + ROW * 0.8);
+        if found.sure() {
+            if let Some(font) = &self.font {
+                let first = found.rows.iter().flatten().copied().fold(found.bottom, f32::min);
+                found.properties = place(s, &found, font, properties, first - ROW * 0.5).rows;
+            }
+        }
+        found.bars = self.bars.iter().filter(|b| b.0 == rarity).flat_map(|b| find_bars(s, &found, &b.1)).collect();
         Some(found)
     }
 
@@ -211,8 +236,8 @@ impl Finder {
         let Some(font) = &self.font else { return 0.0 };
         // With Alt the game shows the possible range behind each value: "+90(86-102) to Armour".
         let short: Vec<String> = lines.iter().map(|l| without_ranges(l)).collect();
-        let long = place(s, card, font, lines);
-        let short = place(s, card, font, &short);
+        let long = place(s, card, font, lines, f32::MAX);
+        let short = place(s, card, font, &short, f32::MAX);
         card.short = short.sum > long.sum;
         let best = if card.short { short } else { long };
         card.rows = best.rows;
@@ -339,11 +364,11 @@ struct Placed {
     rows: Vec<Option<f32>>,
 }
 
-/// Finds the lines from top to bottom, in this order as far as possible.
-fn place(s: &Small, card: &Found, font: &FontVec, lines: &[String]) -> Placed {
+/// Finds the lines from the title bar down to `end`, in this order as far as possible.
+fn place(s: &Small, card: &Found, font: &FontVec, lines: &[String], end: f32) -> Placed {
     let middle = (card.left + card.right) / 2.0 / PIXEL;
     let first = (card.head / PIXEL) as usize;
-    let count = s.height.saturating_sub(first + (ROW / PIXEL) as usize);
+    let count = s.height.min((end / PIXEL) as usize).saturating_sub(first + (ROW / PIXEL) as usize);
     let width = (card.right - card.left) / PIXEL;
     let scores = |text: &str| -> Vec<f32> {
         let p = text_pattern(font, text);
@@ -413,6 +438,27 @@ fn place(s: &Small, card: &Found, font: &FontVec, lines: &[String]) -> Placed {
     Placed { sum, surest, rows }
 }
 
+const BAR_SURE: f32 = 0.6;
+
+/// The middle of each bar on the card.
+fn find_bars(s: &Small, card: &Found, bar: &Shifted) -> Vec<f32> {
+    let look = bar.middle();
+    let x = ((card.left + card.right) / 2.0 / PIXEL - look.w as f32 / 2.0).max(1.0) as usize;
+    let (first, last) = ((card.head / PIXEL).max(1.0) as usize - 1, ((card.bottom - ROW) / PIXEL) as usize);
+    let scores: Vec<f32> = (first..last).map(|y| (x - 1..=x + 1).map(|x| likeness(s, look, x, y)).fold(0.0, f32::max)).collect();
+    let mut bars = Vec::new();
+    for (i, &v) in scores.iter().enumerate() {
+        let around = &scores[i.saturating_sub(3)..(i + 4).min(scores.len())];
+        if v > PERHAPS && around.iter().all(|a| *a <= v) {
+            let (l, _, top) = bar.best(s, x - 1..=x + 1, (first + i).saturating_sub(1)..=first + i + 1);
+            if l > BAR_SURE {
+                bars.push(top as f32 + AROUND_BAR as f32 + 8.5);
+            }
+        }
+    }
+    bars
+}
+
 /// Below its lower edge the screen is not darkened any more.
 fn lower_edge(s: &Small, card: &Found, from: f32) -> Option<f32> {
     let (left, right) = ((card.left / PIXEL) as usize + 1, ((card.right / PIXEL) as usize).min(s.width) - 1);
@@ -472,7 +518,7 @@ mod tests {
         };
         let ends = Ends::new(&Head { left: random(), middle: random(), right: random() }, 0);
         let font = std::fs::read(std::path::Path::new(&std::env::var("WINDIR").unwrap()).join("Fonts/arial.ttf")).unwrap();
-        Finder { ends: vec![(Rarity::Rare, ends)], font: FontVec::try_from_vec(font).ok() }
+        Finder { ends: vec![(Rarity::Rare, ends)], bars: Vec::new(), font: FontVec::try_from_vec(font).ok() }
     }
 
     const LINES: [&str; 4] = ["+90(86-102) to Armour", "Something that is not on the card", "+73(60-79) to maximum Life", "12(11-14)% increased Rarity of Items found"];
@@ -484,7 +530,7 @@ mod tests {
         for short in [false, true] {
             let text = |i: usize| if short { without_ranges(LINES[i]) } else { LINES[i].to_string() };
             let s = screen(&f, (300, 100, 620, 250), &[(170, &text(0)), (181, &text(2)), (192, &text(3))]);
-            let found = f.find(&s, Rarity::Rare, (460.0, 300.0), &lines).unwrap();
+            let found = f.find(&s, Rarity::Rare, (460.0, 300.0), &lines, &[]).unwrap();
             assert!(found.sure(), "{found:?}");
             for (is, want) in [(found.left, 1200.0), (found.right, 2480.0), (found.top, 400.0), (found.bottom, 1000.0)] {
                 assert!((is - want).abs() <= 4.0, "{found:?}");
@@ -497,11 +543,11 @@ mod tests {
             }
             // The card is beside the item.
             for x in [240.0, 680.0] {
-                assert_eq!(f.find(&s, Rarity::Rare, (x, 300.0), &lines).as_ref(), Some(&found));
+                assert_eq!(f.find(&s, Rarity::Rare, (x, 300.0), &lines, &[]).as_ref(), Some(&found));
             }
             // No item of this rarity, and no card at the mouse.
-            assert_eq!(f.find(&s, Rarity::Magic, (460.0, 300.0), &lines), None);
-            assert_eq!(f.find(&s, Rarity::Rare, (900.0, 300.0), &lines), None);
+            assert_eq!(f.find(&s, Rarity::Magic, (460.0, 300.0), &lines, &[]), None);
+            assert_eq!(f.find(&s, Rarity::Rare, (900.0, 300.0), &lines, &[]), None);
         }
     }
 
@@ -545,28 +591,47 @@ mod tests {
     fn a_frame_without_the_text_of_the_item_is_not_the_card() {
         let f = finder();
         let s = screen(&f, (300, 100, 620, 250), &[]);
-        let found = f.find(&s, Rarity::Rare, (460.0, 300.0), &LINES.map(String::from)).unwrap();
+        let found = f.find(&s, Rarity::Rare, (460.0, 300.0), &LINES.map(String::from), &[]).unwrap();
         assert!(found.likely() && !found.sure(), "{found:?}");
         // Without any text to compare, the frame is enough.
-        assert!(f.find(&s, Rarity::Rare, (460.0, 300.0), &[]).unwrap().sure());
+        assert!(f.find(&s, Rarity::Rare, (460.0, 300.0), &[], &[]).unwrap().sure());
     }
 
     #[test]
     fn finds_rows_in_another_order_than_in_the_text() {
         let f = finder();
         let s = screen(&f, (300, 100, 620, 250), &[(170, LINES[2]), (181, LINES[0]), (192, LINES[3])]);
-        let found = f.find(&s, Rarity::Rare, (460.0, 300.0), &LINES.map(String::from)).unwrap();
+        let found = f.find(&s, Rarity::Rare, (460.0, 300.0), &LINES.map(String::from), &[]).unwrap();
         for (row, want) in found.rows.iter().zip([Some(181.0), None, Some(170.0), Some(192.0)]) {
             assert_eq!(row.map(|r| ((r - ROW / 2.0) / PIXEL).round()), want, "{found:?}");
         }
     }
 
     #[test]
+    fn finds_properties_and_bars() {
+        let f = finder();
+        // A bar that fades out to both sides.
+        let light = |x: u32| (255 - x.abs_diff(244).min(244)) as u8;
+        let line = Picture { width: 489, height: 17, rgba: (0..489 * 17).flat_map(|i| [light(i % 489), 0, 0, if (6..11).contains(&(i / 489)) { 255 } else { 0 }]).collect() };
+        let bars = Shifted::new(&bar(&line));
+        let f = Finder { bars: vec![(Rarity::Rare, bars)], ..f };
+        let mut s = screen(&f, (300, 100, 620, 270), &[(150, "Armour: 90"), (190, LINES[0]), (201, LINES[2])]);
+        for y in 178..181 {
+            for x in 399..521usize {
+                s.pixels[y * 960 + x] = if y == 179 { 250 - x.abs_diff(460) as u8 * 3 } else { 40 };
+            }
+        }
+        let found = f.find(&s, Rarity::Rare, (460.0, 300.0), &LINES.map(String::from), &["Armour: 90".into(), "Spirit: 100".into()]).unwrap();
+        assert!((found.properties[0].unwrap() - 150.0 * PIXEL - ROW / 2.0).abs() <= 4.0 && found.properties[1].is_none(), "{found:?}");
+        assert!(found.bars.len() == 1 && (found.bars[0] - 179.5 * PIXEL).abs() <= 4.0, "{found:?}");
+    }
+
+    #[test]
     fn a_screen_without_a_card_gives_nothing() {
         let empty = Small { width: 960, height: HEIGHT, pixels: vec![0; 960 * HEIGHT] };
-        assert_eq!(finder().find(&empty, Rarity::Rare, (5000.0, -3.0), &[]), None);
+        assert_eq!(finder().find(&empty, Rarity::Rare, (5000.0, -3.0), &[], &[]), None);
         let tiny = Small { width: 3, height: 2, pixels: vec![9; 6] };
-        assert_eq!(finder().find(&tiny, Rarity::Rare, (1.0, 1.0), &LINES.map(String::from)), None);
+        assert_eq!(finder().find(&tiny, Rarity::Rare, (1.0, 1.0), &LINES.map(String::from), &[]), None);
     }
 
     #[test]

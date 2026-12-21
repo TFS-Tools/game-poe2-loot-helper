@@ -235,14 +235,13 @@ fn overlay_in_game_pictures() {
         let head: Vec<&[u8]> = data.splitn(4, |b| *b == b'\n').collect();
         let size: Vec<usize> = std::str::from_utf8(head[1]).unwrap().split(' ').map(|n| n.parse().unwrap()).collect();
         let (w, h, pixels) = (size[0], size[1], head[3]);
-        let text = std::fs::read_to_string(file.with_extension("txt")).unwrap();
+        let text = crate::lines::without_notice(&std::fs::read_to_string(file.with_extension("txt")).unwrap());
         let mouse = std::fs::read_to_string(file.with_extension("mouse")).unwrap();
         let mouse: Vec<f32> = mouse.trim().split(',').map(|n| n.parse().unwrap()).collect();
         core.item_check(Some(text.clone()));
-        let done = || matches!(&*core.content.lock().unwrap(), Some(crate::core::Content::Check(c)) if c.text == text && !c.effects.pending);
+        let done = || matches!(&*core.content.lock().unwrap(), Some(crate::core::Content::Check(c)) if c.text == text && !c.effects.pending) || matches!(&*core.content.lock().unwrap(), Some(crate::core::Content::Error(_, Some(i))) if i.0 == text);
         until("effects", done);
         let content = core.content.lock().unwrap().clone().unwrap();
-        let crate::core::Content::Check(check) = &content else { panic!() };
 
         let unit = h as f32 / pictures::SMALL_HEIGHT as f32;
         let small = pictures::Small {
@@ -260,13 +259,15 @@ fn overlay_in_game_pictures() {
         };
         let lines = crate::lines::card_lines(&text);
         let started = Instant::now();
-        let found = finder.find(&small, check.item.rarity, (mouse[0] / unit, mouse[1] / unit), &lines).expect("the card in the picture");
+        let found = finder.find(&small, content.item().unwrap().1, (mouse[0] / unit, mouse[1] / unit), &lines, &crate::lines::property_lines(&text)).expect("the card in the picture");
         println!("{:?}: {found:?}, {} ms", file.file_stem(), started.elapsed().as_millis());
         let scale = h as f32 / 1080.0;
         let at = |v: f32| v / 2.0;
         let spot = crate::card::Spot::Card(crate::card::Card {
             rect: Rect::from_min_max(egui::pos2(at(found.left), at(found.top)), egui::pos2(at(found.right), at(found.bottom))),
             rows: found.rows.iter().map(|y| y.map(at)).collect(),
+            properties: found.properties.iter().map(|y| y.map(at)).collect(),
+            bars: found.bars.iter().map(|y| at(*y)).collect(),
             row: at(found.row),
             head: at(found.head),
         });
@@ -287,6 +288,7 @@ fn overlay_in_game_pictures() {
             }
         }
         std::fs::write(file.with_extension("bmp"), bmp(&all, w, h)).unwrap();
+        let crate::core::Content::Check(check) = &content else { continue };
         if check.item.two_handed {
             // The character page shows it faintly in the off hand too.
             core.equip(&check.verdicts[0].slot);

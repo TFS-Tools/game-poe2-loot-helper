@@ -79,8 +79,19 @@ pub struct Check {
 
 #[derive(Clone, Debug)]
 pub enum Content {
-    Error(String),
+    /// A message, perhaps about an item: its text and rarity.
+    Error(String, Option<(String, Rarity)>),
     Check(Box<Check>),
+}
+
+impl Content {
+    /// Text and rarity of the item whose card is on the screen.
+    pub fn item(&self) -> Option<(&str, Rarity)> {
+        match self {
+            Content::Error(_, item) => item.as_ref().map(|(t, r)| (t.as_str(), *r)),
+            Content::Check(c) => Some((&c.text, c.item.rarity)),
+        }
+    }
 }
 
 /// Waiting until poe.ninja has refreshed the character.
@@ -156,6 +167,8 @@ enum Stop {
     NothingToCheck(String),
     /// The user has to know it.
     Problem(String),
+    /// The same, attached to the card of the item.
+    AboutItem(String, Rarity),
 }
 
 pub fn looks_like_item(text: &str) -> bool {
@@ -662,7 +675,7 @@ impl Core {
         let core = self.clone();
         thread::spawn(move || {
             let run = core.check_run.fetch_add(1, SeqCst) + 1;
-            let text = text.unwrap_or_else(|| win::read_item_text(&log));
+            let text = crate::lines::without_notice(&text.unwrap_or_else(|| win::read_item_text(&log)));
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| core.judge(&text)));
             // The next press may come while the effects of single modifiers are still being calculated.
             core.checking.store(false, SeqCst);
@@ -670,7 +683,11 @@ impl Core {
                 Ok(slot) => core.add_effects(run, &text, &slot),
                 Err(Stop::Problem(e)) => {
                     log(&format!("item check: {e}"));
-                    core.show(Content::Error(e));
+                    core.show(Content::Error(e, None));
+                }
+                Err(Stop::AboutItem(e, rarity)) => {
+                    log(&format!("item check: {e}"));
+                    core.show(Content::Error(e, Some((text, rarity))));
                 }
                 Err(Stop::NothingToCheck(e)) => {
                     log(&format!("item check: {e}"));
@@ -702,7 +719,7 @@ impl Core {
             Stop::NothingToCheck(format!("not equipment ({class})"))
         })?;
         if cmp.slots.is_empty() && text.lines().any(|l| l.trim() == "Item Class: Jewels") {
-            return Err(Stop::Problem("There is no jewel in your passive tree to compare with.".into()));
+            return Err(Stop::AboutItem("There is no jewel in your passive tree to compare with.".into(), cmp.item.rarity));
         }
         if cmp.slots.is_empty() {
             return Err(Stop::NothingToCheck(format!("{} does not go into any equipment slot", cmp.item.short_name())));
@@ -740,7 +757,10 @@ impl Core {
                 let mods = mod_effects(&part, side, &profile_of(&ov.stats, part.skill));
                 let open = current()
                     && self.change_check(|c| match side {
-                        Side::Gained => c.effects.gained = Some(mods),
+                        Side::Gained => {
+                            c.effects.by_weapon = part.full.get("WeaponDPS") > 0.0 && part.full.get("CombinedDPS") < 0.5;
+                            c.effects.gained = Some(mods);
+                        }
                         Side::Lost => c.effects.lost = Some(mods),
                     });
                 if !open {

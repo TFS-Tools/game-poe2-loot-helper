@@ -312,6 +312,7 @@ mod tests {
             slots: vec![SlotComparison {
                 slot: "Ring 2".into(),
                 replaces: Some("Armageddon Hold".into()),
+                worn: Default::default(),
                 after: [("CombinedDPS", 1040.0), ("TotalEHP", 20900.0)].into(),
                 delta: [("CombinedDPS", 40.0), ("TotalEHP", 900.0), ("LightningResist", 3.0), ("Unrelated", 1.0)].into(),
                 damage: None,

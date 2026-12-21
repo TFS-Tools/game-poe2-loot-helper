@@ -18,15 +18,22 @@ pub fn card_lines(text: &str) -> Vec<String> {
     lines
 }
 
-/// The number of the first line of each part (implicit modifiers, modifiers, …) after the first one.
-pub fn part_starts(text: &str) -> Vec<usize> {
-    let parts: Vec<&str> = text.split("--------").collect();
-    let from = parts.iter().position(|p| p.contains("Item Level:")).unwrap_or(0) + 1;
-    let ends = (from + 1..=parts.len()).map(|n| card_lines(&parts[..n].join("--------")).len());
-    let mut starts: Vec<usize> = ends.filter(|n| *n > 0).collect();
-    starts.dedup();
-    starts.pop(); // the end of the last part
-    starts
+/// Above its name the game writes that the character cannot use the item; it is not a part of the name.
+pub fn without_notice(text: &str) -> String {
+    let mut notice = false;
+    let keep = text.lines().filter(|l| {
+        let line_below = std::mem::replace(&mut notice, l.starts_with("You cannot use this item"));
+        !notice && !(line_below && l.starts_with("---"))
+    });
+    keep.collect::<Vec<_>>().join("\n")
+}
+
+/// The properties above the requirements: "Armour: 241", "Attacks per Second: 1.55".
+pub fn property_lines(text: &str) -> Vec<String> {
+    let parts = text.split("--------").skip(1).take_while(|p| !p.contains("Item Level:"));
+    let lines = parts.flat_map(str::lines).map(str::trim).filter(|l| l.contains(": ") && !l.starts_with("Requires"));
+    // The game does not show the notes: "20-38 (augmented)", "7-11 (fire), 1-8 (lightning)".
+    lines.map(|l| l.split(" (").enumerate().map(|(i, p)| if i > 0 { p.split_once(')').map_or("", |p| p.1) } else { p }).collect()).collect()
 }
 
 /// Without the notes that are only in the copied text: "+10 to Strength (implicit)", "… — Unscalable Value".
@@ -86,10 +93,17 @@ mod tests {
     }
 
     #[test]
-    fn knows_where_a_part_begins() {
-        assert_eq!(part_starts(HELMET), [1, 4]);
-        assert_eq!(part_starts("Item Level: 9\n--------\n+5 to Armour"), [0usize; 0]);
-        assert_eq!(part_starts("Item Level: 9"), [0usize; 0]);
+    fn removes_the_notice_above_the_name() {
+        let text = "Rarity: Rare\r\nYou cannot use this item. Its stats will be ignored\r\n--------\r\nBramble Bite\r\nLongsword\r\n--------\r\nX: 1";
+        assert_eq!(without_notice(text), "Rarity: Rare\nBramble Bite\nLongsword\n--------\nX: 1");
+        assert_eq!(without_notice(HELMET), HELMET.trim_end());
+    }
+
+    #[test]
+    fn takes_the_properties_of_the_item() {
+        assert_eq!(property_lines(HELMET), ["Armour: 241", "Energy Shield: 69"]);
+        assert_eq!(property_lines("A\n--------\nElemental Damage: 7-11 (fire), 1-8 (lightning)\nQuality: +5% (augmented)"), ["Elemental Damage: 7-11, 1-8", "Quality: +5%"]);
+        assert!(property_lines("Rarity: Rare\nA\nB\n--------\nItem Level: 9\n--------\nNote: 1").is_empty());
     }
 
     #[test]

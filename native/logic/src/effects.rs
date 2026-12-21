@@ -101,12 +101,24 @@ pub fn effect_changes(before: &Stats, after: &Stats) -> Vec<Change> {
         let key = if key.ends_with("Resist") { format!("{key}Total") } else { key.into() };
         add(&key, label, diff(&key, 1.0), unit);
     }
+    // Life and mana regenerate faster with more of them: only if nothing else changes.
+    for (key, label) in [("LifeRegenRecovery", "Life regen"), ("ManaRegenRecovery", "Mana regen")] {
+        let delta = diff(key, 1.0);
+        if out.is_empty() && delta != 0.0 {
+            out.push(Change { key: key.into(), label: label.into(), delta, unit: "/s", good: delta > 0.0 });
+        }
+    }
     let ehp = diff("TotalEHP", 1.0);
     if out.is_empty() && ehp.abs() >= 1.0 {
         let delta = round(ehp);
         out.push(Change { key: "TotalEHP".into(), label: "EHP".into(), delta, unit: "", good: delta > 0.0 });
     }
     out.truncate(MAX_CHANGES);
+    // Only one of the two DPS stays, see `net_effects`.
+    let weapon = diff("WeaponDPS", 1.0);
+    if weapon != 0.0 {
+        out.push(Change { key: "WeaponDPS".into(), label: "Weapon DPS".into(), delta: weapon, unit: "", good: weapon > 0.0 });
+    }
     out
 }
 
@@ -131,6 +143,9 @@ pub fn mod_effects(part: &EffectsPart, side: Side, profile: &Profile) -> Vec<Mod
         })
         .collect()
 }
+
+/// Key of the change of a lost modifier without a value.
+pub const LOST: &str = "Lost";
 
 /// The checked item against the worn one.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -157,9 +172,18 @@ pub fn add_changes(changes: &mut Vec<Change>, more: Vec<Change>) {
     }
 }
 
-pub fn net_effects(gained: &[ModEffect], lost: &[ModEffect]) -> Net {
+/// `by_weapon`: the main skill does no damage with the checked weapon, so the DPS of the weapon itself counts.
+pub fn net_effects(gained: &[ModEffect], lost: &[ModEffect], by_weapon: bool) -> Net {
+    let one_dps = |list: &[ModEffect]| -> Vec<ModEffect> {
+        let mut list = list.to_vec();
+        for m in &mut list {
+            let weapon = by_weapon && m.changes.iter().any(|c| c.key == "WeaponDPS");
+            m.changes.retain(|c| c.key != if weapon { "CombinedDPS" } else { "WeaponDPS" });
+        }
+        list
+    };
+    let (gained, mut lost) = (one_dps(gained), one_dps(lost));
     let kind = |m: &ModEffect| m.text.chars().filter(|c| !(c.is_ascii_digit() || "+-.".contains(*c))).collect::<String>().to_lowercase().replace("charm slots", "charm slot");
-    let mut lost = lost.to_vec();
     let rows = gained.iter().map(|g| {
         let Some(i) = lost.iter().position(|l| kind(l) == kind(g)) else { return g.clone() };
         let mut changes = g.changes.clone();
@@ -169,6 +193,12 @@ pub fn net_effects(gained: &[ModEffect], lost: &[ModEffect]) -> Net {
         ModEffect { changes, hint, ..g.clone() }
     });
     let rows = rows.collect();
+    // These work for some classes only.
+    lost.retain(|m| !(m.changes.is_empty() && m.text.starts_with("Bonded:")));
+    // The others do nothing for the main skill now, but the user should know what goes away.
+    for m in lost.iter_mut().filter(|m| m.changes.is_empty()) {
+        m.changes.push(Change { key: LOST.into(), label: "lost".into(), delta: 0.0, unit: "", good: false });
+    }
     Net { rows, lost }
 }
 
@@ -213,14 +243,39 @@ mod tests {
         };
         let two = mod_effects(&part("Has 2 Charm Slots", 2.0, 30.0), Side::Gained, &melee());
         let one = mod_effects(&part("Has 1 Charm Slot", 1.0, 30.0), Side::Lost, &melee());
-        let net = net_effects(&two, &one);
+        let net = net_effects(&two, &one, false);
         assert!(net.lost.is_empty());
         let row = &net.rows[0];
         assert_eq!((row.changes.len(), row.changes[0].label.as_str(), row.changes[0].delta), (1, "Charm slot", 1.0));
         assert_eq!(row.hint.as_deref(), Some("+25% Lightning res"));
         // The same number of slots: no change.
-        let same = net_effects(&two, &mod_effects(&part("Has 2 Charm Slots", 2.0, 30.0), Side::Lost, &melee()));
+        let same = net_effects(&two, &mod_effects(&part("Has 2 Charm Slots", 2.0, 30.0), Side::Lost, &melee()), false);
         assert!(same.rows[0].changes.is_empty() && same.rows[0].hint.is_none());
+    }
+
+    #[test]
+    fn counts_the_weapon_itself_if_the_main_skill_cannot_use_it() {
+        let effect = |text: &str, dps: f64, weapon: f64, side| {
+            let full = Stats::from([("CombinedDPS", dps), ("WeaponDPS", weapon)]);
+            let without = Stats::from([("CombinedDPS", dps * 0.5), ("WeaponDPS", weapon - 20.0)]);
+            mod_effects(&EffectsPart { full, mods: vec![ModWithout { text: text.into(), without, ..Default::default() }], ..Default::default() }, side, &melee())
+        };
+        let new = effect("Adds 1 to 25 Lightning Damage", 0.0, 56.0, Side::Gained);
+        let old = effect("63% increased Physical Damage", 190.0, 90.0, Side::Lost);
+        let shown = |m: &ModEffect| m.changes.iter().map(|c| (c.key.clone(), c.delta)).collect::<Vec<_>>();
+        let net = net_effects(&new, &old, true);
+        assert_eq!((shown(&net.rows[0]), shown(&net.lost[0])), (vec![("WeaponDPS".into(), 20.0)], vec![("WeaponDPS".into(), -20.0)]));
+        let net = net_effects(&new, &old, false);
+        assert_eq!((shown(&net.rows[0]), shown(&net.lost[0])), (vec![], vec![("CombinedDPS".into(), -95.0)]));
+    }
+
+    #[test]
+    fn shows_lost_modifiers_without_a_value_too() {
+        let m = |text: &str| ModEffect { text: text.into(), ..Default::default() };
+        let net = net_effects(&[m("27% increased Cold Damage")], &[m("27% increased Fire Damage"), m("Bonded: 5% increased Life")], false);
+        assert!(net.rows[0].changes.is_empty() && net.lost.len() == 1 && net.lost[0].changes[0].key == LOST);
+        let regen = |v| Stats::from([("ManaRegenRecovery", v), ("TotalEHP", 100.0)]);
+        assert_eq!(effect_changes(&regen(10.0), &regen(7.5)).iter().map(|c| (c.label.as_str(), c.delta)).collect::<Vec<_>>(), [("Mana regen", -2.5)]);
     }
 
     #[test]
@@ -290,14 +345,14 @@ mod tests {
         };
         let new = [m("+73 to maximum Life", &[("Life", 73.0)]), m("+9% to Cold Resistance", &[("ColdResistTotal", 9.0)])];
         let old = [m("+35 to maximum Life", &[("Life", -35.0)]), m("4% increased Attack Speed", &[("CombinedDPS", -7.7)])];
-        let net = net_effects(&new, &old);
+        let net = net_effects(&new, &old, false);
         assert_eq!(net.rows, [m("+73 to maximum Life", &[("Life", 38.0)]), new[1].clone()]);
         assert_eq!(net.lost, [old[1].clone()]);
         // A better modifier of the worn item, and one that does nothing on the new item.
-        assert_eq!(net_effects(&[m("+5 to maximum Life", &[])], &old).rows[0], m("+5 to maximum Life", &[("Life", -35.0)]));
+        assert_eq!(net_effects(&[m("+5 to maximum Life", &[])], &old, false).rows[0], m("+5 to maximum Life", &[("Life", -35.0)]));
         // The same item: nothing changes.
         let worn = [m("+73 to maximum Life", &[("Life", -73.0)]), m("+9% to Cold Resistance", &[("ColdResistTotal", -9.0)])];
-        let same = net_effects(&new, &worn);
+        let same = net_effects(&new, &worn, false);
         assert!(same.lost.is_empty() && same.rows.iter().all(|r| r.changes.is_empty()));
     }
 

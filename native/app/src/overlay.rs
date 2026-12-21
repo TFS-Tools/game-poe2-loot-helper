@@ -7,7 +7,7 @@ use crate::{
     card,
     core::{log, Content, Core},
     hotkey,
-    lines::card_lines,
+    lines::{card_lines, property_lines},
     place::{beside_item, on_screen, LeaveWatch, Rect, ITEM_RADIUS},
     raster::Raster,
     theme::Theme,
@@ -101,6 +101,8 @@ const SEARCH: Duration = Duration::from_millis(700);
 struct GameCard {
     rect: Rect,
     rows: Vec<Option<f32>>,
+    properties: Vec<Option<f32>>,
+    bars: Vec<f32>,
     row: f32,
     /// Lower edge of the title bar.
     head: f32,
@@ -111,10 +113,10 @@ impl GameCard {
     fn close_to(&self, o: &GameCard) -> bool {
         let near = |a: f32, b: f32| (a - b).abs() < 3.0;
         let (a, b) = (self.rect, o.rect);
-        let rows = self.rows.iter().zip(&o.rows).all(|(a, b)| match (a, b) {
+        let rows = self.rows.iter().chain(&self.properties).zip(o.rows.iter().chain(&o.properties)).all(|(a, b)| match (a, b) {
             (Some(a), Some(b)) => near(*a, *b),
             _ => a.is_some() == b.is_some(),
-        });
+        }) && self.bars.len() == o.bars.len();
         near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h) && rows && self.short == o.short
     }
 }
@@ -360,7 +362,7 @@ impl Overlay {
 
     /// Looks for the card on the screen; true if it is there.
     fn find_card(&mut self) -> bool {
-        let (Some(look), Some(Content::Check(check))) = (&self.look, &self.content) else { return false };
+        let (Some(look), Some((text, rarity))) = (&self.look, self.content.as_ref().and_then(Content::item)) else { return false };
         let a = self.area;
         let height = pictures::SMALL_HEIGHT;
         let unit = a.h / height as f32;
@@ -383,9 +385,9 @@ impl Overlay {
                 return true;
             }
         }
-        let lines = card_lines(&check.text);
+        let lines = card_lines(text);
         let mouse = ((self.item.0 - a.x) / unit, (self.item.1 - a.y) / unit);
-        let found = look.finder.find(&small, check.item.rarity, mouse, &lines);
+        let found = look.finder.find(&small, rarity, mouse, &lines, &property_lines(text));
         // A frame without the text can be another card: it counts only if the right one does not appear in time.
         let late = self.fresh && self.search.is_some_and(|s| s.elapsed() >= SEARCH);
         let usable = found.as_ref().is_some_and(|f| f.sure() || late && f.likely());
@@ -401,6 +403,8 @@ impl Overlay {
         let card = GameCard {
             rect: Rect { x: a.x + found.left * k, y: a.y + found.top * k, w: (found.right - found.left) * k, h: (found.bottom - found.top) * k },
             rows: found.rows.iter().map(|y| y.map(|y| a.y + y * k)).collect(),
+            properties: found.properties.iter().map(|y| y.map(|y| a.y + y * k)).collect(),
+            bars: found.bars.iter().map(|y| a.y + y * k).collect(),
             row: found.row * k,
             head: a.y + found.head * k,
             short: found.short,
@@ -463,7 +467,7 @@ impl Overlay {
             let last = self.search.get_or_insert_with(Instant::now).elapsed() >= SEARCH;
             let found = self.find_card();
             self.dirty = false;
-            if !found && !last && self.look.is_some() && matches!(content, Content::Check(_)) {
+            if !found && !last && self.look.is_some() && content.item().is_some() {
                 unsafe { SetTimer(self.window, CARD_TIMER, 60, None) };
                 return;
             }
@@ -475,6 +479,8 @@ impl Overlay {
             Some(c) => card::Spot::Card(card::Card {
                 rect: egui::Rect::from_min_size(pos2((c.rect.x - area.x) / k, (c.rect.y - area.y) / k), vec2(c.rect.w / k, c.rect.h / k)),
                 rows: c.rows.iter().map(|y| y.map(|y| (y - area.y) / k)).collect(),
+                properties: c.properties.iter().map(|y| y.map(|y| (y - area.y) / k)).collect(),
+                bars: c.bars.iter().map(|y| (y - area.y) / k).collect(),
                 row: c.row / k,
                 head: (c.head - area.y) / k,
             }),

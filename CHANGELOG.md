@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.5
+
+**Added**
+- Item check: the small box compares the basic stats of the item with those of the worn item, each at the height of its
+  row: damage of each type, critical hit chance, attacks per second, armour, evasion, energy shield, block, spirit.
+- If the main skill cannot use the weapon, the box shows what each modifier adds to the DPS of the weapon itself, and a
+  note says that the skill does no damage with it.
+- Lost modifiers without a calculated effect are in the list too, as "lost". Life and mana regeneration are shown.
+
+**Changed**
+- Resistances and attributes are in the wide box, below the damage.
+
+**Fixed**
+- The bars are at the same places as on the item card: the app now finds them in the picture.
+- The message that there is no jewel to compare with is attached to the item card.
+- "You cannot use this item" was read as the name of the item.
+
 ## 0.2.4
 
 **Changed**

@@ -163,11 +163,13 @@ resistances …; a unique: that unique).
 Hover over an item in game and press the hotkey (default **Alt+D**, changeable on the *Item check* page). When you
 release the keys, two boxes attach to the item card of the game, in the look of the item's rarity:
 
-- **Beside the card:** changed resistances, defences and attributes, and in the row of each modifier the difference to
-  the same modifier of the item you wear (▲ +230 Life, ▼ −420 DPS). Below a bar: the modifiers you lose.
+- **Beside the card:** in the row of each basic stat (damage, attacks per second, armour …) the difference to the item
+  you wear, and in the row of each modifier the difference to the same modifier of that item (▲ +230 Life, ▼ −420 DPS).
+  Below a bar: the modifiers you lose; "lost" if they have no calculated effect. If your main skill cannot use the
+  weapon, the modifiers show the DPS of the weapon itself.
   A charm slot more shows with the resistance charm for your lowest resistance.
 - **Above or below the card**, as wide as the card: verdict and warnings; on the left damage, effective HP, life and
-  mana, on the right the DPS of each skill.
+  mana, on the right the DPS of each skill; below them resistances, defences and attributes.
 
 For currency, maps and other items that you cannot wear, nothing appears.
 

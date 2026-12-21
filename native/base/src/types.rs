@@ -88,6 +88,9 @@ pub struct ItemInfo {
     pub item_level: Option<f64>,
     #[serde(default)]
     pub mods: Vec<ModLine>,
+    /// The values on the item itself, with the names on the item card.
+    #[serde(default, skip_serializing)]
+    pub properties: Stats,
     /// Item text in PoB's format.
     #[serde(default)]
     pub raw: String,
@@ -251,6 +254,9 @@ pub struct SlotComparison {
     pub slot: String,
     #[serde(default)]
     pub replaces: Option<String>,
+    /// `ItemInfo::properties` of the worn item.
+    #[serde(default, skip_serializing)]
+    pub worn: Stats,
     pub after: Stats,
     #[serde(default)]
     pub delta: Stats,
@@ -320,6 +326,9 @@ pub struct SlotVerdict {
     pub advanced: Option<DamageChange>,
     pub warnings: Vec<String>,
     pub changes: Vec<Change>,
+    /// The item itself against the worn one; the key is the name on the item card.
+    #[serde(skip_serializing)]
+    pub properties: Vec<Change>,
     /// For ordering slots (rings): higher is better.
     pub score: f64,
 }
@@ -376,6 +385,8 @@ pub struct ItemEffects {
     pub gained: Option<Vec<ModEffect>>,
     pub lost: Option<Vec<ModEffect>>,
     pub skills: Option<Vec<SkillChange>>,
+    /// The main skill does no damage with this weapon: modifiers count for the weapon itself.
+    pub by_weapon: bool,
     /// More is being calculated.
     pub pending: bool,
 }

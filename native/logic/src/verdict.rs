@@ -136,7 +136,36 @@ pub fn judge_slot(before: &Stats, before_damage: Option<&Damage>, cmp: &SlotComp
         score: dps_pct + ehp_pct - warnings.len() as f64 * 1000.0,
         warnings,
         changes,
+        properties: Vec::new(),
     }
+}
+
+/// Name on the item card, short name, unit.
+const PROPERTIES: [(&str, &str, &str); 14] = [
+    ("Physical Damage", "avg phys", ""),
+    ("Fire Damage", "avg fire", ""),
+    ("Cold Damage", "avg cold", ""),
+    ("Lightning Damage", "avg lightning", ""),
+    ("Chaos Damage", "avg chaos", ""),
+    ("Critical Hit Chance", "Crit chance", "%"),
+    ("Attacks per Second", "Attacks per second", ""),
+    ("Reload Time", "Reload time", "s"),
+    ("Armour", "Armour", ""),
+    ("Evasion Rating", "Evasion", ""),
+    ("Energy Shield", "Energy shield", ""),
+    ("Runic Ward", "Runic ward", ""),
+    ("Block Chance", "Block chance", "%"),
+    ("Spirit", "Spirit", ""),
+];
+
+/// The values on the item itself against those of the worn item.
+fn compare_properties(item: &Stats, worn: &Stats) -> Vec<Change> {
+    let change = |&(key, label, unit): &(&str, &str, &'static str)| {
+        let delta = ((item.get(key) - worn.get(key)) * 100.0).round() / 100.0;
+        let good = (delta > 0.0) != (key == "Reload Time");
+        (delta != 0.0).then(|| Change { key: key.into(), label: label.into(), delta, unit, good })
+    };
+    PROPERTIES.iter().filter_map(change).collect()
 }
 
 /// What the advanced damage adds to the basic damage.
@@ -147,7 +176,7 @@ pub fn added_damage(basic: &DamageChange, advanced: &DamageChange) -> DamageChan
 
 /// All slots the item fits, best first.
 pub fn judge_item(c: &Comparison) -> Vec<SlotVerdict> {
-    let mut out: Vec<_> = c.slots.iter().map(|s| judge_slot(&c.before, c.damage.as_ref(), s)).collect();
+    let mut out: Vec<_> = c.slots.iter().map(|s| SlotVerdict { properties: compare_properties(&c.item.properties, &s.worn), ..judge_slot(&c.before, c.damage.as_ref(), s) }).collect();
     out.sort_by(|a, b| b.score.total_cmp(&a.score));
     out
 }

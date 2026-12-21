@@ -3,7 +3,7 @@
 //! box above or below the card with verdict, damage, life, mana and warnings.
 use crate::{
     core::{Check, Content},
-    lines::{card_lines, lines_of, part_starts, same_kind},
+    lines::{card_lines, lines_of, property_lines, same_kind},
     place::{around, Rect as Area},
     theme::{fade, game, Theme},
     widgets::{btn, icon_btn, Kind},
@@ -14,7 +14,7 @@ use base::{
 };
 use eframe::egui::{self, pos2, text::LayoutJob, vec2, Align, Align2, Color32, Context, CornerRadius, Galley, Layout, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind, TextFormat, TextureHandle, Ui, UiBuilder, Vec2};
 use logic::{
-    effects::{add_changes, net_effects, Net},
+    effects::{add_changes, net_effects, Net, LOST},
     verdict::added_damage,
 };
 use pictures::{Head, Look, Picture};
@@ -40,6 +40,10 @@ pub struct Card {
     pub rect: Rect,
     /// Middle of the row for each line of `card_lines`.
     pub rows: Vec<Option<f32>>,
+    /// The same for each of `property_lines`.
+    pub properties: Vec<Option<f32>>,
+    /// Middle of each bar between two parts.
+    pub bars: Vec<f32>,
     /// Distance of two rows.
     pub row: f32,
     /// Lower edge of the title bar.
@@ -249,7 +253,15 @@ fn pct(p: f64) -> String {
 }
 
 fn amount(c: &Change) -> String {
-    let n = if c.delta.abs() >= 10_000.0 { compact(c.delta.abs()) } else { fmt(c.delta.abs()) };
+    if c.key == LOST {
+        return "▼ lost".into();
+    }
+    let n = match c.delta.abs() {
+        d if d >= 10_000.0 => compact(d),
+        // Attacks per second.
+        d if d < 1.0 => format!("{d:.2}").trim_end_matches('0').to_string(),
+        d => fmt(d),
+    };
     format!("{} {}{n}{} {}", if c.good { "▲" } else { "▼" }, sign(c.delta), c.unit, c.label)
 }
 
@@ -259,13 +271,13 @@ fn amount(c: &Change) -> String {
 pub fn show(ui: &mut Ui, content: &Content, t: &Theme, art: Option<&Art>, spot: &Spot, wide_height: &mut f32) -> Shown {
     let screen = ui.max_rect();
     let check = if let Content::Check(c) = content { Some(c.as_ref()) } else { None };
-    let s = Style::new(t, art, check.map_or(Rarity::Normal, |c| c.item.rarity));
+    let s = Style::new(t, art, content.item().map_or(Rarity::Normal, |i| i.1));
     let mut res = Shown { parts: Vec::new(), actions: Vec::new(), on_control: false };
 
     // Only when both items are known: the same modifier on both is no change.
-    let (net, ready) = match check.map(|c| &c.effects) {
+    let (mut net, ready) = match check.map(|c| &c.effects) {
         Some(e) => match (&e.gained, &e.lost) {
-            (Some(gained), Some(lost)) => (net_effects(gained, lost), true),
+            (Some(gained), Some(lost)) => (net_effects(gained, lost, e.by_weapon), true),
             _ => (Net::default(), !e.pending),
         },
         None => (Net::default(), true),
@@ -276,8 +288,7 @@ pub fn show(ui: &mut Ui, content: &Content, t: &Theme, art: Option<&Art>, spot: 
             let area = |r: Rect| Area { x: r.left(), y: r.top(), w: r.width(), h: r.height() };
             let room = around(area(card.rect), area(screen), GAP);
             if let Some(c) = check {
-                let changes = c.verdicts.first().map_or(&[][..], |v| &v.changes);
-                res.parts.extend(side_box(ui, card, &Side::new(card, c, net.clone(), ready), changes, room.left, room.width, &s));
+                res.parts.extend(side_box(ui, card, &Side::new(card, c, net.clone(), ready), room.left, room.width, &s));
             }
             let width = card.rect.width().max(MIN_WIDTH);
             let x = (card.rect.center().x - width / 2.0).min(screen.right() - width).max(screen.left());
@@ -290,6 +301,9 @@ pub fn show(ui: &mut Ui, content: &Content, t: &Theme, art: Option<&Art>, spot: 
             Rect::from_min_size(pos2(x, y), vec2(WIDTH, screen.height()))
         }
     };
+    if let Some(v) = check.and_then(|c| c.verdicts.first()) {
+        net.rows.splice(0..0, v.properties.iter().map(|c| property(c.key.clone(), c)));
+    }
     let list = matches!(spot, Spot::Free(_)).then_some(&net);
     res.parts.push(wide_box(ui, place, content, list, &s, wide_height, &mut res.actions));
     res.on_control = ui.ctx().input(|i| i.pointer.hover_pos()).is_some() && ui.ctx().output(|o| o.cursor_icon == egui::CursorIcon::PointingHand);
@@ -308,31 +322,15 @@ fn row_place(card: &Card, lines: &[String], line: usize) -> Option<f32> {
     (y > card.head && y < card.rect.bottom() && found().all(|r| (r.1 - y).abs() > card.row * 0.6)).then_some(y)
 }
 
-/// The middle between the last row of one part and the first row of the next one.
-fn bars(card: &Card, starts: &[usize]) -> Vec<f32> {
-    let mut bars = Vec::new();
-    for (i, &start) in starts.iter().enumerate() {
-        let from = if i > 0 { starts[i - 1] } else { 0 };
-        let to = starts.get(i + 1).copied().unwrap_or(card.rows.len()).min(card.rows.len());
-        let rows = |r: std::ops::Range<usize>| card.rows.get(r).unwrap_or_default().iter().flatten().copied();
-        let above = rows(from..start).reduce(f32::max);
-        let below = rows(start..to).reduce(f32::min);
-        if let (Some(a), Some(b)) = (above, below) {
-            // The game leaves more room there than between two rows of one part.
-            if b - a > card.row * 1.15 && b - a < card.row * 2.0 {
-                bars.push((a + b) / 2.0);
-            }
-        }
-    }
-    bars
+/// A value on the item itself as a row.
+fn property(text: String, change: &Change) -> ModEffect {
+    ModEffect { text, changes: vec![change.clone()], ..Default::default() }
 }
 
-/// The modifiers for the side box.
+/// The rows for the side box.
 struct Side {
     /// Middle of the row and what changes.
     rows: Vec<(f32, ModEffect)>,
-    /// Where the game has a bar between two parts.
-    bars: Vec<f32>,
     /// Upper and lower edge of all modifiers on the card, also of those that change nothing.
     modifiers: Option<(f32, f32)>,
     /// Without a row on the card: the lost modifiers.
@@ -344,7 +342,7 @@ impl Side {
     fn new(card: &Card, c: &Check, net: Net, ready: bool) -> Self {
         let lines = card_lines(&c.text);
         let found = lines_of(net.rows.iter().map(|m| m.text.as_str()), &lines);
-        let mut side = Side { rows: Vec::new(), bars: bars(card, &part_starts(&c.text)), modifiers: None, others: Vec::new(), ready };
+        let mut side = Side { rows: Vec::new(), modifiers: None, others: Vec::new(), ready };
         for (m, line) in net.rows.into_iter().zip(found) {
             match line.and_then(|i| row_place(card, &lines, i)) {
                 Some(y) => {
@@ -360,6 +358,19 @@ impl Side {
             }
         }
         side.rows.retain(|r| !r.1.changes.is_empty());
+        let names: Vec<String> = property_lines(&c.text).iter().map(|l| l.split(':').next().unwrap_or(l).to_lowercase()).collect();
+        for change in c.verdicts.first().iter().flat_map(|v| &v.properties) {
+            let row = |name: &str| names.iter().position(|n| n == name).and_then(|i| card.properties.get(i).copied().flatten());
+            // With more than one element the game has one row for all.
+            let element = ["Fire Damage", "Cold Damage", "Lightning Damage"].contains(&change.key.as_str());
+            match row(&change.key.to_lowercase()).or_else(|| row("elemental damage").filter(|_| element)) {
+                Some(y) => match side.rows.iter_mut().find(|r| r.0 == y) {
+                    Some((_, m)) => m.changes.push(change.clone()),
+                    None => side.rows.push((y, property(String::new(), change))),
+                },
+                None => side.others.push(property(change.key.clone(), change)),
+            }
+        }
         side.others.extend(net.lost);
         side.others.retain(|m| !m.changes.is_empty());
         side
@@ -382,56 +393,39 @@ fn amounts(ui: &Ui, m: &ModEffect, size: f32, below: Option<Align>, s: &Style) -
     ui.painter().layout_job(job)
 }
 
-/// As high as the game's card: above, the changed values that are not in the wide box; then each modifier at the height of its row on the card;
-/// below a line, the lost modifiers. None: nothing changes.
-fn side_box(ui: &Ui, card: &Card, side: &Side, changes: &[Change], left: bool, room: f32, s: &Style) -> Option<Rect> {
-    let mut changes: Vec<&Change> = changes.iter().filter(|c| !in_wide_box(c)).collect();
-    changes.sort_by_key(|c| !c.good);
-    if side.ready && side.rows.is_empty() && side.others.is_empty() && changes.is_empty() {
+/// As high as the game's card: each property and modifier at the height of its row on the card; below a bar, what is
+/// not on the card, such as the lost modifiers. None: nothing changes.
+fn side_box(ui: &Ui, card: &Card, side: &Side, left: bool, room: f32, s: &Style) -> Option<Rect> {
+    if side.ready && side.rows.is_empty() && side.others.is_empty() {
         return None;
     }
     let p = ui.painter();
     let pad = 14.0;
     let (first, last) = side.modifiers.unwrap_or((card.rect.bottom(), card.rect.bottom()));
-    let space = first - card.head - 14.0;
-    let text = |t: String, size: f32, color: Color32| p.layout_no_wrap(t, game(size), color);
 
     // Smaller text until everything has room.
     let edge = if left { Align::Max } else { Align::Min };
     let mut k = 1.0;
-    let (rows, others, values, columns, above, wide, end) = loop {
+    let (rows, others, wide, end) = loop {
         let size = TEXT * k;
-        let line = ROW * k;
         let rows: Vec<_> = side.rows.iter().map(|r| amounts(ui, &r.1, 17.0f32.min(card.row * 0.78) * k, None, s)).collect();
         let others: Vec<_> = side
             .others
             .iter()
             .map(|m| (p.layout(m.text.clone(), game(size), fade(s.muted, if m.dim { 0.6 } else { 1.0 }), 190.0 * k), amounts(ui, m, size, Some(edge), s)))
             .collect();
-        let values: Vec<_> = changes
-            .iter()
-            .map(|c| (text(c.label.clone(), size, s.muted), text(format!("{}{}{}", sign(c.delta), fmt(c.delta.abs()), c.unit), size, s.tone(c.good))))
-            .collect();
-        // The values fill the place beside the properties of the item, otherwise they go to the end.
-        let fit = (space / line).max(0.0) as usize;
-        let above = fit > 0 && values.len() <= fit * 3;
-        let columns = if above { values.len().div_ceil(fit).max(1) } else { 2.min(values.len()).max(1) };
-        let column = values.iter().map(|v| v.0.size().x).fold(0.0, f32::max) + 16.0 + values.iter().map(|v| v.1.size().x).fold(0.0, f32::max);
         let wide = rows
             .iter()
             .map(|g| g.size().x)
             .chain(others.iter().map(|(a, b)| a.size().x + 18.0 + b.size().x))
-            .chain([if values.is_empty() { 0.0 } else { column * columns as f32 + 26.0 * (columns - 1) as f32 }, 160.0])
+            .chain([160.0])
             .fold(0.0, f32::max);
         let mut end = last;
         if !others.is_empty() {
             end += 12.0 + others.iter().map(|(a, b)| a.size().y.max(b.size().y) + 4.0).sum::<f32>();
         }
-        if !above && !values.is_empty() {
-            end += 12.0 + values.len().div_ceil(columns) as f32 * line;
-        }
         if k < 0.6 || (wide + pad * 2.0 <= room && end + 8.0 <= ui.max_rect().bottom()) {
-            break (rows, others, values, columns, above, wide, end);
+            break (rows, others, wide, end);
         }
         k -= 0.06;
     };
@@ -446,24 +440,8 @@ fn side_box(ui: &Ui, card: &Card, side: &Side, changes: &[Change], left: bool, r
     title(ui, head.center(), "For your build", if double { 19.0 } else { 16.0 }, s.name, width - if double { 100.0 } else { 62.0 });
 
     let inner = whole.shrink2(vec2(pad, 0.0));
-    let table = |top: f32| {
-        let gap = 26.0;
-        let column = (inner.width() - gap * (columns - 1) as f32) / columns as f32;
-        for (i, (name, value)) in values.iter().enumerate() {
-            let (x, y) = (inner.left() + (column + gap) * (i % columns) as f32, top + ROW * k * (i / columns) as f32);
-            p.galley(pos2(x, y), name.clone(), s.muted);
-            p.galley(pos2(x + column - value.size().x, y), value.clone(), s.muted);
-        }
-    };
-    if above && !values.is_empty() {
-        table(card.head + 7.0);
-    }
-
-    // The bars of the game, at the same height as on its card: above the modifiers and between their parts.
-    if side.modifiers.is_some() {
-        s.line_at(ui, pos2(whole.center().x, first - card.row * 0.18), width);
-    }
-    for y in &side.bars {
+    // The bars of the game, at the same height as on its card.
+    for y in &card.bars {
         s.line_at(ui, pos2(whole.center().x, *y), width);
     }
     for ((y, _), g) in side.rows.iter().zip(rows) {
@@ -488,10 +466,6 @@ fn side_box(ui: &Ui, card: &Card, side: &Side, changes: &[Change], left: bool, r
             y += height + 4.0;
         }
     }
-    if !above && !values.is_empty() {
-        s.line_at(ui, pos2(whole.center().x, y + 5.0), width);
-        table(y + 12.0);
-    }
     Some(whole)
 }
 
@@ -502,7 +476,7 @@ fn wide_box(ui: &mut Ui, at: Rect, content: &Content, list: Option<&Net>, s: &St
     s.head(ui, head, double);
     let room = at.width() - 110.0;
     match content {
-        Content::Error(_) => title(ui, head.center(), "Item check", 19.0, s.name, room),
+        Content::Error(..) => title(ui, head.center(), "Item check", 19.0, s.name, room),
         Content::Check(c) => {
             if let Some(v) = c.verdicts.first() {
                 title(ui, head.center() - vec2(0.0, 11.0), verdict_text(v.kind), 22.0, s.verdict(v.kind), room);
@@ -522,7 +496,7 @@ fn wide_box(ui: &mut Ui, at: Rect, content: &Content, list: Option<&Net>, s: &St
         ui.set_width(inner.width());
         ui.spacing_mut().item_spacing = vec2(8.0, 3.0);
         match content {
-            Content::Error(text) => centered(ui, &[(text.clone(), s.text)], TEXT),
+            Content::Error(text, _) => centered(ui, &[(text.clone(), s.text)], TEXT),
             Content::Check(c) => check(ui, c, list, s, actions),
         }
     });
@@ -553,6 +527,12 @@ fn check(ui: &mut Ui, c: &Check, list: Option<&Net>, s: &Style, actions: &mut Ve
             both.push(("DPS per skill".into(), skills(c, s)));
         }
         lists(ui, both, s);
+        if first {
+            if let Some(skill) = c.main_skill.as_ref().filter(|_| c.effects.by_weapon && v.dps_pct <= -99.9) {
+                centered(ui, &[(format!("⚠ {skill} does no damage with this weapon"), s.warn)], TEXT);
+            }
+            others(ui, &v.changes, s);
+        }
         for w in &v.warnings {
             centered(ui, &[(format!("⚠ {w}"), s.warn)], TEXT);
         }
@@ -561,7 +541,7 @@ fn check(ui: &mut Ui, c: &Check, list: Option<&Net>, s: &Style, actions: &mut Ve
         }
         if first {
             if let Some(net) = list {
-                everything(ui, &v.changes, net, c.effects.pending, s);
+                everything(ui, net, c.effects.pending, s);
             }
             s.line(ui);
         }
@@ -581,8 +561,8 @@ struct Line {
     plus: bool,
 }
 
-/// These values of the character are in the wide box, the others in the side box.
-fn in_wide_box(c: &Change) -> bool {
+/// These values of the character are in the list with the damage, the others in the table below.
+fn in_first_list(c: &Change) -> bool {
     ["Life", "EnergyShield", "Mana", "SpiritUnreserved", "PhysicalMaximumHitTaken"].contains(&c.key.as_str())
 }
 
@@ -604,7 +584,7 @@ fn numbers(v: &SlotVerdict, s: &Style) -> Vec<Line> {
         _ => line("Damage", v.dps_delta, v.dps_pct, false),
     }
     line("Effective HP", v.ehp_delta, v.ehp_pct, false);
-    let values = v.changes.iter().filter(|c| in_wide_box(c));
+    let values = v.changes.iter().filter(|c| in_first_list(c));
     lines.extend(values.map(|c| Line { name: c.label.clone(), color: s.muted, value: vec![(format!("{}{}{}", sign(c.delta), fmt(c.delta.abs()), c.unit), s.tone(c.good))], plus: false }));
     lines
 }
@@ -684,12 +664,16 @@ fn table(ui: &mut Ui, list: &[(String, Color32, String, Color32)], s: &Style) {
     }
 }
 
-/// Without the game's card there is no side box: its content.
-fn everything(ui: &mut Ui, changes: &[Change], net: &Net, pending: bool, s: &Style) {
-    let mut changes: Vec<&Change> = changes.iter().filter(|c| !in_wide_box(c)).collect();
+/// Resistances, defences and attributes.
+fn others(ui: &mut Ui, changes: &[Change], s: &Style) {
+    let mut changes: Vec<&Change> = changes.iter().filter(|c| !in_first_list(c)).collect();
     changes.sort_by_key(|c| !c.good);
     let list: Vec<_> = changes.iter().map(|c| (c.label.clone(), s.muted, format!("{}{}{}", sign(c.delta), fmt(c.delta.abs()), c.unit), s.tone(c.good))).collect();
     table(ui, &list, s);
+}
+
+/// Without the game's card there is no side box: its content.
+fn everything(ui: &mut Ui, net: &Net, pending: bool, s: &Style) {
     for (mods, color) in [(&net.rows, lighter(s.t.magic(), 0.3)), (&net.lost, s.muted)] {
         let mods: Vec<_> = mods.iter().filter(|m| !m.changes.is_empty()).collect();
         if !mods.is_empty() {
@@ -815,7 +799,7 @@ mod tests {
     use super::*;
 
     fn card(rows: &[Option<f32>]) -> Card {
-        Card { rect: Rect::from_min_max(pos2(100.0, 0.0), pos2(500.0, 400.0)), rows: rows.to_vec(), row: 20.0, head: 50.0 }
+        Card { rect: Rect::from_min_max(pos2(100.0, 0.0), pos2(500.0, 400.0)), rows: rows.to_vec(), properties: Vec::new(), bars: Vec::new(), row: 20.0, head: 50.0 }
     }
 
     #[test]
@@ -826,14 +810,5 @@ mod tests {
         assert_eq!(places, [Some(100.0), Some(120.0), Some(120.0), Some(140.0), Some(200.0)]);
         let c = card(&[Some(100.0), None, Some(120.0), None, Some(140.0)]);
         assert_eq!(row_place(&c, &lines, 3), None);
-    }
-
-    #[test]
-    fn bars_are_only_where_the_game_leaves_room() {
-        assert_eq!(bars(&card(&[Some(100.0), Some(128.0), Some(148.0)]), &[1]), [114.0]);
-        // Another order than in the text.
-        assert_eq!(bars(&card(&[Some(120.0), Some(100.0), Some(148.0)]), &[2]), [134.0]);
-        assert!(bars(&card(&[Some(100.0), None, Some(120.0)]), &[1]).is_empty());
-        assert!(bars(&card(&[]), &[]).is_empty());
     }
 }

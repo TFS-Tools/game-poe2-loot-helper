@@ -110,8 +110,38 @@ local function modLines(item)
 	return lines
 end
 
+-- The values on the item itself, with the names on the item card. Damage: the mean of the range.
+local function properties(item)
+	local res = {}
+	local function add(name, v)
+		if type(v) == "number" and v > 0 then
+			res[name] = round(v, 2)
+		end
+	end
+	local weapon = item.weaponData and item.weaponData[1]
+	if weapon then
+		for _, e in ipairs({ "Physical", "Fire", "Cold", "Lightning", "Chaos" }) do
+			add(e .. " Damage", ((weapon[e .. "Min"] or 0) + (weapon[e .. "Max"] or 0)) / 2)
+		end
+		add("Critical Hit Chance", weapon.CritChance)
+		add("Attacks per Second", weapon.AttackRate)
+		add("Reload Time", weapon.ReloadTime)
+	end
+	local armour = item.base and item.base.armour and item.armourData
+	if armour then
+		add("Armour", armour.Armour)
+		add("Evasion Rating", armour.Evasion)
+		add("Energy Shield", armour.EnergyShield)
+		add("Runic Ward", armour.Ward)
+		add("Block Chance", armour.BlockChance)
+	end
+	add("Spirit", item.spiritValue)
+	return res
+end
+
 local function describeItem(item)
 	return {
+		properties = properties(item),
 		name = item.name,
 		title = item.title,
 		base = item.baseName,
@@ -513,6 +543,7 @@ function handlers.compare(req)
 			results[#results + 1] = {
 				slot = slotName,
 				replaces = current and current.name or JSON_NULL,
+				worn = current and properties(current) or nil,
 				after = after,
 				delta = delta,
 			}
@@ -557,7 +588,11 @@ function handlers.effects(req)
 	local calcFunc = calculator()
 	local raw = item.raw
 	local function calc()
-		return pickStats(calcFunc({ repSlotName = req.slot, repItem = item }))
+		local stats = pickStats(calcFunc({ repSlotName = req.slot, repItem = item }))
+		-- For a weapon that the main skill cannot use.
+		local weapon = item.weaponData and item.weaponData[1]
+		stats.WeaponDPS = weapon and round(weapon.TotalDPS, 2) or nil
+		return stats
 	end
 	res.full = calc()
 	local function each(list, kind)
