@@ -5,6 +5,9 @@
 **Fixed**
 - Paste, copy and cut (Ctrl+V, Ctrl+C, Ctrl+X) work in all text boxes: poe.ninja link, link of the target build, budget
   and font file. Before, you could only type there.
+- poe.ninja answered with error 403: the app asked an address that poe.ninja no longer allows for programs. It now uses
+  only the public address of the build code. *Connect* loads the build at once; *Refresh* opens your page and loads the
+  build when poe.ninja has a new state.
 
 **Added**
 - Right-click menu with Cut, Copy and Paste in the text boxes for the links and the font file.

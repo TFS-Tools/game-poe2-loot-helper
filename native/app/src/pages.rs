@@ -210,7 +210,7 @@ impl App {
             BuildSource::Ninja { account, character, league } => {
                 let league = b.league_name.clone().unwrap_or_else(|| league[..1].to_uppercase() + &league[1..]);
                 let account = account.rsplit_once('-').map_or(account.clone(), |(a, n)| format!("{a}#{n}"));
-                (format!("{league} league"), character.clone(), vec![("Account", account, false), ("poe.ninja read it", age_text(time, now), is_stale(time, now)), ("Loaded", age_text(&b.imported_at, now), false)])
+                (format!("{league} league"), character.clone(), vec![("Account", account, false), ("Loaded", age_text(&b.imported_at, now), is_stale(&b.imported_at, now))])
             }
             BuildSource::File { name, .. } => ("Path of Building 2 file".into(), name.clone(), vec![("Saved in PoB", age_text(time, now), is_stale(time, now)), ("Updates", "on every save".into(), false)]),
             BuildSource::Paste => ("From a Path of Building code".into(), class.clone(), vec![("Pasted", age_text(&b.imported_at, now), is_stale(&b.imported_at, now))]),

@@ -29,8 +29,6 @@ use std::{
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const RELEASES: &str = "https://api.github.com/repos/TFS-Tools/game-poe2-loot-helper/releases/latest";
-/// poe.ninja's data counts as fresh for this long.
-const FRESH_MS: i64 = 5 * 60_000;
 const NINJA_LOOK_EVERY: Duration = Duration::from_secs(15);
 const NINJA_WAIT: Duration = Duration::from_secs(4 * 60);
 
@@ -97,7 +95,6 @@ impl Content {
 /// Waiting until poe.ninja has refreshed the character.
 #[derive(Clone, Debug)]
 pub struct NinjaWait {
-    pub checked_at: Option<String>,
     pub until: Instant,
 }
 
@@ -534,7 +531,12 @@ impl Core {
             return self.notify("That is not a poe.ninja character link. Open your character on poe.ninja and copy the address from the browser.", Tone::Bad);
         };
         self.change_stored(|s| s.settings.ninja = Some(c));
-        self.refresh_ninja();
+        self.work("Asking poe.ninja…", |core| {
+            let Some(c) = core.state().stored.settings.ninja.clone() else { return Ok(None) };
+            let code = logic::ninja::fetch_ninja_code(&c, core.web.as_ref())?;
+            core.load_ninja(c, &code)?;
+            Ok(Some("Loaded the state that poe.ninja has. If it is old, click Refresh.".into()))
+        });
     }
 
     pub fn open_ninja(&self) {
@@ -543,56 +545,58 @@ impl Core {
         }
     }
 
-    /// Loads the character. If poe.ninja's data is old, the user first refreshes the character on poe.ninja
-    /// (only a logged-in owner can do that, and this app has no login); then the build loads by itself.
+    /// The user refreshes the character on poe.ninja first (only a logged-in owner can do that, and this app has no
+    /// login); then the build loads by itself.
     pub fn refresh_ninja(self: &Arc<Self>) {
         self.skip_ninja_wait.store(false, SeqCst);
         self.cancel_ninja_wait.store(false, SeqCst);
         self.work("Asking poe.ninja…", |core| {
             let Some(c) = core.state().stored.settings.ninja.clone() else { return Err("Add your poe.ninja character link first.".into()) };
-            let before = logic::ninja::fetch_checked_at(&c, core.web.as_ref())?;
-            let time = before.as_deref().and_then(parse_iso);
-            let mut refreshed = true;
-            if time.is_some_and(|t| now_ms() - t > FRESH_MS) {
-                let until = Instant::now() + NINJA_WAIT;
-                core.change(|s| s.ninja_wait = Some(NinjaWait { checked_at: before.clone(), until }));
-                win::open(&logic::ninja::character_link(&c));
-                refreshed = core.wait_for_ninja(&c, time, until);
-                core.change(|s| s.ninja_wait = None);
-                if core.cancel_ninja_wait.load(SeqCst) {
-                    return Ok(None);
-                }
+            let before = logic::ninja::fetch_ninja_code(&c, core.web.as_ref())?;
+            let until = Instant::now() + NINJA_WAIT;
+            core.change(|s| s.ninja_wait = Some(NinjaWait { until }));
+            win::open(&logic::ninja::character_link(&c));
+            let new = core.wait_for_ninja(&c, &before, until);
+            core.change(|s| s.ninja_wait = None);
+            if core.cancel_ninja_wait.load(SeqCst) {
+                return Ok(None);
             }
-            let nb = logic::ninja::fetch_ninja_build(&c, core.web.as_ref())?;
-            let code = normalize_build_code(&nb.code).ok_or("poe.ninja returned an invalid build code.")?;
-            let source = BuildSource::Ninja { account: c.account, character: c.character, league: c.league };
-            // Items equipped here after poe.ninja's last check are not in its data yet: they stay on top.
-            let equips = core.newer_equips(&source, nb.checked_at.as_deref().and_then(parse_iso));
-            core.set_build(StoredBuild { code, source, imported_at: now_iso(), snapshot_at: nb.checked_at, league_name: nb.league_name, equips })?;
-            core.change(|s| s.go_to = Some(crate::ui::Page::Character));
-            Ok(Some(if refreshed { "Loaded the latest state from poe.ninja." } else { "Loaded the state poe.ninja has. It was not refreshed." }.into()))
+            core.load_ninja(c, new.as_ref().unwrap_or(&before))?;
+            Ok(Some(if new.is_some() { "Loaded the latest state from poe.ninja." } else { "Loaded the state that poe.ninja has. It did not change." }.into()))
         });
     }
 
-    /// True when poe.ninja has checked the character again.
-    fn wait_for_ninja(&self, c: &NinjaCharacter, before: Option<i64>, until: Instant) -> bool {
+    fn load_ninja(&self, c: NinjaCharacter, code: &str) -> Result<(), String> {
+        let code = normalize_build_code(code).ok_or("poe.ninja returned an invalid build code.")?;
+        // The name is for the prices; without it the app uses the challenge league.
+        let league_name = logic::economy::fetch_leagues(self.web.as_ref()).ok().and_then(|names| logic::ninja::league_name(&c.league, names));
+        let source = BuildSource::Ninja { account: c.account, character: c.character, league: c.league };
+        // Items equipped here stay on top until poe.ninja has another state of the character.
+        let equips = self.state().stored.build.as_ref().filter(|b| b.source == source && b.code == code).map(|b| b.equips.clone()).unwrap_or_default();
+        self.set_build(StoredBuild { code, source, imported_at: now_iso(), snapshot_at: None, league_name, equips })?;
+        self.change(|s| s.go_to = Some(crate::ui::Page::Character));
+        Ok(())
+    }
+
+    /// The new code, when poe.ninja has read the character again and something is different.
+    fn wait_for_ninja(&self, c: &NinjaCharacter, before: &str, until: Instant) -> Option<String> {
         let mut next = Instant::now() + NINJA_LOOK_EVERY;
         while Instant::now() < until {
             if self.skip_ninja_wait.load(SeqCst) || self.cancel_ninja_wait.load(SeqCst) {
-                return false;
+                return None;
             }
             thread::sleep(Duration::from_millis(200));
             if Instant::now() < next {
                 continue;
             }
             next = Instant::now() + NINJA_LOOK_EVERY;
-            match logic::ninja::fetch_checked_at(c, self.web.as_ref()) {
-                Ok(at) if at.as_deref().and_then(parse_iso) > before => return true,
+            match logic::ninja::fetch_ninja_code(c, self.web.as_ref()) {
+                Ok(code) if code != before => return Some(code),
                 Ok(_) => {}
                 Err(e) => log(&format!("poe.ninja: {e}")),
             }
         }
-        false
+        None
     }
 
     pub fn end_ninja_wait(&self, load: bool) {

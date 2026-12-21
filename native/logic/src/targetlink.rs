@@ -1,7 +1,7 @@
 //! Target build from a link: pobb.in, pastebin, poe.ninja characters, or any page that contains a Path of
 //! Building code or a pobb.in link. Only on the user's (or their AI assistant's) request; pages that block
 //! automatic access (bot checks, sign-in) are reported, never worked around.
-use crate::ninja::{fetch_ninja_build, parse_character_link};
+use crate::ninja::{fetch_ninja_code, parse_character_link};
 use base::{
     buildcode::{decode_build_code, normalize_build_code, MAX_CODE_LENGTH},
     http::{Http, Request},
@@ -78,7 +78,7 @@ pub fn build_from_link(link: &str, http: &dyn Http) -> Result<LinkedBuild, Strin
         return Ok(LinkedBuild { code, origin: format!("pastebin.com/{}", &m[1]) });
     }
     if let Some(c) = parse_character_link(t) {
-        return Ok(LinkedBuild { code: checked_code(&fetch_ninja_build(&c, http)?.code)?, origin: format!("poe.ninja: {}", c.character) });
+        return Ok(LinkedBuild { code: checked_code(&fetch_ninja_code(&c, http)?)?, origin: format!("poe.ninja: {}", c.character) });
     }
 
     let (url, host) = parse_url(t).ok_or("This is not a valid link.")?;

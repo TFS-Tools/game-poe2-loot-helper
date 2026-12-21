@@ -211,7 +211,7 @@ not find the card, one box with all information appears beside the item.
 
 The character page is laid out like a character profile on poe.ninja:
 
-- **Header:** league, character, level and class, account, when poe.ninja last fetched the character, buttons to
+- **Header:** league, character, level and class, account, when the build was loaded, buttons to
   copy the build code for Path of Building, paste a code or refresh.
 - **Equipment** in the in-game arrangement with item pictures (read from the installed game – Steam, Epic or
   GGG's own launcher, found via the registry; without the game the item names are shown instead), weapon set I/II toggle, flasks and charms, jewels. Hovering an item shows its
@@ -229,10 +229,11 @@ The character page is laid out like a character profile on poe.ninja:
     file and reloads it on every save. PoB keeps its own API access; the app only reads the saved file on this
     computer. The build folder is found automatically (`Documents\Path of Building (PoE2)\Builds` or the folder set
     in PoB's options).
-  - **poe.ninja:** paste your character link (profile or builds page) once, then click *Refresh*. The app looks when
-    poe.ninja last read your character. If that is more than 5 minutes ago, it opens your page in the browser: click
-    "Refresh character" there (poe.ninja shows this button only to you, logged in), and the new state loads in the app
-    by itself. You can also load without a refresh. Requires a public profile. The app never sees your login.
+  - **poe.ninja:** paste your character link (profile or builds page) once and click *Connect*: the
+    app loads the state that poe.ninja has. *Refresh* opens your page in the browser: click "Refresh character" there
+    (poe.ninja shows this button only to you, logged in), and the new state loads in the app by itself. The app asks
+    only the public address of the build code. You can also load without a refresh. Requires a public profile. The app
+    never sees your login.
   - **Path of Building code:** *Paste build code* reads the clipboard once, on click – works with private profiles.
 - Shows how old the loaded state is and suggests refreshing after three days.
 

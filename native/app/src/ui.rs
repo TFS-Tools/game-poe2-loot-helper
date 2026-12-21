@@ -307,11 +307,10 @@ impl App {
         if let Some(w) = &s.ninja_wait {
             let left = w.until.saturating_duration_since(std::time::Instant::now()).as_secs();
             banner(ui, t.accent(), &mut |ui| {
-                let age = w.checked_at.as_deref().map(|c| age_text(c, now_ms())).unwrap_or("at an unknown time".into());
-                rich(ui, t, &format!("poe.ninja read your character **{age}**. Its page is now open in your browser: click **Refresh character** there. Your build then loads here by itself ({}:{:02} left).", left / 60, left % 60));
+                rich(ui, t, &format!("Your poe.ninja page is now open in your browser: click **Refresh character** there. If something changed, your build then loads here by itself ({}:{:02} left).", left / 60, left % 60));
                 text(ui, "poe.ninja shows this button only while you are logged in there. This app never sees your login.", 12.0, t.faint());
                 ui.horizontal(|ui| {
-                    if btn(ui, t, "Load without refresh", Kind::Primary, 12.0).clicked() {
+                    if btn(ui, t, "Load now", Kind::Primary, 12.0).clicked() {
                         self.core.end_ninja_wait(true);
                     }
                     if btn(ui, t, "Open the page again", Kind::Normal, 12.0).clicked() {
@@ -490,7 +489,7 @@ impl App {
                     });
                 });
             }
-            text(ui, "Refresh first looks when poe.ninja read your character. If that was more than 5 minutes ago, it opens your page: click \"Refresh character\" there, and the new state loads here by itself.", 12.0, t.faint());
+            text(ui, "Refresh opens your page: click \"Refresh character\" there, and the new state loads here by itself.", 12.0, t.faint());
         });
         card(ui, t, |ui| {
             head(ui, t, "Path of Building code", in_use(matches!(source, Some(BuildSource::Paste))));

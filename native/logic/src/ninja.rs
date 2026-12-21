@@ -7,7 +7,6 @@ use base::{
     types::NinjaCharacter,
     util::{url_decode, url_encode},
 };
-use serde_json::Value;
 
 const BASE: &str = "https://poe.ninja/poe2";
 
@@ -33,23 +32,11 @@ pub fn character_link(c: &NinjaCharacter) -> String {
     format!("{BASE}/profile/{}/{}/character/{}", url_encode(&c.account), c.league, url_encode(&c.character))
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct NinjaBuild {
-    pub code: String,
-    /// When poe.ninja last checked the character (ISO).
-    pub checked_at: Option<String>,
-    /// When the character last changed according to poe.ninja (ISO).
-    pub updated_at: Option<String>,
-    pub level: Option<f64>,
-    pub class_name: Option<String>,
-    /// League display name, e.g. "Forbidden Rites".
-    pub league_name: Option<String>,
-}
-
 fn get(http: &dyn Http, url: String) -> Result<String, String> {
     let res = http.send(&Request::get(url)).map_err(|_| "poe.ninja could not be reached. Check your internet connection.")?;
     match res.status {
         404 => Err("poe.ninja does not know this character. Check the link, and that your profile is public.".into()),
+        403 => Err("poe.ninja refused the request (error 403). Copy the Path of Building code on your poe.ninja page and use \"Paste build code\".".into()),
         _ if res.ok() => Ok(res.text()),
         status => Err(format!("poe.ninja answered with error {status}. Try again later or paste a build code.")),
     }
@@ -60,41 +47,22 @@ fn profile_path(c: &NinjaCharacter) -> String {
     format!("{}/{}/{}", url_encode(&c.account), url_encode(&c.league), url_encode(&c.character))
 }
 
-/// Profile data (last check, level, league), at the address poe.ninja's own profile page uses. The last part
-/// is poe.ninja's data version; 0 ("not known") always returns the newest data, as on poe.ninja's page.
-fn fetch_profile(c: &NinjaCharacter, http: &dyn Http) -> Result<Value, String> {
-    let url = format!("https://poe.ninja/api/protected/characters/poe2/profile/characters/{}/model/0", profile_path(c));
-    let model: Value = serde_json::from_str(&get(http, url)?).map_err(|e| format!("poe.ninja sent an unreadable answer: {e}"))?;
-    Ok(model["charModel"].clone())
-}
-
-fn text(v: &Value) -> Option<String> {
-    v.as_str().filter(|s| !s.is_empty()).map(String::from)
-}
-
-/// When poe.ninja last checked the character – one small request to see whether there is anything new.
-pub fn fetch_checked_at(c: &NinjaCharacter, http: &dyn Http) -> Result<Option<String>, String> {
-    Ok(text(&fetch_profile(c, http)?["lastCheckedUtc"]))
-}
-
 /// Loads a character's Path of Building code from its poe.ninja profile – the same address PoB uses when
 /// importing from a poe.ninja profile page. The profile is kept fresher than the build snapshots and also
-/// works for characters outside them. The other values come from the profile data and are optional: if that
-/// request fails, the app shows when the code was loaded.
-pub fn fetch_ninja_build(c: &NinjaCharacter, http: &dyn Http) -> Result<NinjaBuild, String> {
+/// works for characters outside them. When poe.ninja read the character is only in its protected data, which
+/// is not for programs (error 403): the app never asks for it. A new state shows as another code.
+pub fn fetch_ninja_code(c: &NinjaCharacter, http: &dyn Http) -> Result<String, String> {
     let code = get(http, format!("{BASE}/pob/raw/profile/code/{}", profile_path(c)))?.trim().to_string();
     if code.is_empty() {
         return Err("poe.ninja has no Path of Building code for this character.".into());
     }
-    let meta = fetch_profile(c, http).unwrap_or_default();
-    Ok(NinjaBuild {
-        code,
-        checked_at: text(&meta["lastCheckedUtc"]),
-        updated_at: text(&meta["updatedUtc"]),
-        level: meta["level"].as_f64(),
-        class_name: text(&meta["class"]),
-        league_name: text(&meta["league"]),
-    })
+    Ok(code)
+}
+
+/// The name of the league in a link: "forbiddenrites" → "Forbidden Rites".
+pub fn league_name(league: &str, names: Vec<String>) -> Option<String> {
+    let short = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    names.into_iter().find(|n| short(n) == short(league))
 }
 
 #[cfg(test)]
@@ -141,16 +109,13 @@ mod tests {
         assert_eq!(parse_character_link(&character_link(&me)), Some(me));
     }
 
-    const MODEL: &str = r#"{"type":"found","charModel":{"lastCheckedUtc":"2026-11-15T21:35:10Z","updatedUtc":"2026-11-15T20:43:14Z","level":94,"class":"Deadeye","league":"Forbidden Rites"}}"#;
-
     fn me() -> NinjaCharacter {
         c("forbiddenrites", "A-1", "My Char")
     }
 
-    /// A server with one answer (status, body) for the code and one for the profile data; status 0 = offline.
-    fn server(code: (u16, &'static str), model: (u16, &'static str)) -> impl Http {
-        move |r: &Request| {
-            let (status, body) = if r.url.contains("/pob/raw/") { code } else { model };
+    /// A server with one answer (status, body); status 0 = offline.
+    fn server(status: u16, body: &'static str) -> impl Http {
+        move |_: &Request| {
             if status == 0 {
                 return Err("offline".to_string());
             }
@@ -159,45 +124,31 @@ mod tests {
     }
 
     #[test]
-    fn loads_the_code_from_the_profile_and_adds_the_timestamps() {
+    fn asks_only_the_public_address_of_the_code() {
         let urls = Mutex::new(Vec::new());
-        let inner = server((200, "eNrtCODE\n"), (200, MODEL));
         let http = |r: &Request| {
             urls.lock().unwrap().push(r.url.clone());
-            inner.send(r)
+            server(200, "eNrtCODE\n").send(r)
         };
-        assert_eq!(
-            fetch_ninja_build(&me(), &http).unwrap(),
-            NinjaBuild {
-                code: "eNrtCODE".into(),
-                checked_at: Some("2026-11-15T21:35:10Z".into()),
-                updated_at: Some("2026-11-15T20:43:14Z".into()),
-                level: Some(94.0),
-                class_name: Some("Deadeye".into()),
-                league_name: Some("Forbidden Rites".into()),
-            }
-        );
-        let model_url = "https://poe.ninja/api/protected/characters/poe2/profile/characters/A-1/forbiddenrites/My%20Char/model/0";
-        assert_eq!(*urls.lock().unwrap(), ["https://poe.ninja/poe2/pob/raw/profile/code/A-1/forbiddenrites/My%20Char", model_url]);
-
-        urls.lock().unwrap().clear();
-        assert_eq!(fetch_checked_at(&me(), &http), Ok(Some("2026-11-15T21:35:10Z".into())));
-        assert_eq!(*urls.lock().unwrap(), [model_url]);
+        assert_eq!(fetch_ninja_code(&me(), &http), Ok("eNrtCODE".into()));
+        assert_eq!(*urls.lock().unwrap(), ["https://poe.ninja/poe2/pob/raw/profile/code/A-1/forbiddenrites/My%20Char"]);
     }
 
     #[test]
-    fn still_returns_the_code_when_the_profile_data_fails() {
-        let only_code = Ok(NinjaBuild { code: "eNrtCODE".into(), ..Default::default() });
-        assert_eq!(fetch_ninja_build(&me(), &server((200, "eNrtCODE"), (500, ""))), only_code);
-        assert_eq!(fetch_ninja_build(&me(), &server((200, "eNrtCODE"), (200, "not json"))), only_code);
-        assert!(fetch_checked_at(&me(), &server((200, ""), (500, ""))).unwrap_err().contains("error 500"));
+    fn finds_the_name_of_the_league() {
+        let names = || vec!["Forbidden Rites".to_string(), "Standard".to_string()];
+        assert_eq!(league_name("forbiddenrites", names()).as_deref(), Some("Forbidden Rites"));
+        assert_eq!(league_name("standard", names()).as_deref(), Some("Standard"));
+        assert_eq!(league_name("other", names()), None);
     }
 
     #[test]
     fn explains_an_unknown_character_an_empty_code_and_network_errors() {
-        let err = |code| fetch_ninja_build(&me(), &server(code, (200, MODEL))).unwrap_err();
+        let err = |(status, body)| fetch_ninja_code(&me(), &server(status, body)).unwrap_err();
         assert!(err((404, "")).contains("does not know this character"));
         assert!(err((200, " ")).contains("no Path of Building code"));
         assert!(err((0, "")).contains("could not be reached"));
+        assert!(err((403, "")).contains("Paste build code"));
+        assert!(err((500, "")).contains("error 500"));
     }
 }
