@@ -183,12 +183,15 @@ local function gemGroups()
 		local gems = {}
 		for _, gem in ipairs(group.gemList or {}) do
 			local granted = gem.gemData and gem.gemData.grantedEffect
+			local effect = granted or gem.grantedEffect -- skills from items have no gem
 			gems[#gems + 1] = {
 				name = gem.nameSpec ~= "" and gem.nameSpec or (granted and granted.name) or "?",
 				level = gem.level,
 				quality = gem.quality,
 				support = granted and granted.support or false,
 				enabled = gem.enabled ~= false,
+				gemId = gem.gemData and gem.gemData.gameId,
+				effectId = effect and effect.id,
 			}
 		end
 		if #gems > 0 then

@@ -175,7 +175,7 @@ The character page is laid out like a character profile on poe.ninja:
   armour, evasion, deflection, resistances, effective HP, max hit per damage type), recovery (regen, leech,
   ES recharge) and main skills (DPS, attack rate, crit, hit chance, projectiles, radius). Warnings for resistances
   below the cap, unmet attribute requirements and over-reserved spirit.
-- **Skills** with their gems (level, quality, supports), main skill highlighted.
+- **Skills** with their gems (icon from the installed game, level, quality, supports), main skill highlighted.
 - **Ascendancy & keystones** with their effects and point counts.
 - **DPS per skill** is calculated as if each skill were the main skill (the number PoB shows when you select it).
 - **Build source:**
@@ -190,7 +190,7 @@ The character page is laid out like a character profile on poe.ninja:
 - Shows how old the loaded state is and suggests refreshing after three days.
 
 **Game rules:** one hotkey press sends exactly one copy command (Ctrl+Alt+C) to the game and reads the clipboard
-once; the previous clipboard content is restored. No memory reading, no automation. The item pictures are
+once; the previous clipboard content is restored. No memory reading, no automation. The item and gem pictures are
 read from the installed game's files (read-only; nothing is changed, copied or shipped with the app). Otherwise
 the clipboard is only read when you click *Paste build code*. PoB's OAuth client id is
 never used and no GGG API is called; the only connections to GGG are the trade searches you start on the *Upgrades*
@@ -241,8 +241,8 @@ src/engine/bridge.lua        Lua side: boots PoB headless; commands "load", "ove
 src/main/                    Electron main process: window, storage, engine client, poe.ninja refresh, PoB build
                              files (pobfile.ts: find, list, read, watch), hotkey, overlay window
 src/main/upgradesearch.ts    Upgrade search flow (PoB weights → trade search → fetch → PoB → ranking)
-src/main/gamepictures.ts     Item pictures: finds the game (gamedir.ts), starts the reader, keeps the pictures in memory
-src/icons/                   Reader process for the item pictures: game bundles → item tables → picture → PNG
+src/main/gamepictures.ts     Item and gem pictures: finds the game (gamedir.ts), starts the reader, keeps the pictures in memory
+src/icons/                   Reader process for the pictures: game bundles → item and gem tables → picture → PNG
 src/shared/                  Build code decoding, poe.ninja lookup, verdict and warnings, target build and fit
                              (targets.ts), trade listing → PoB item text (tradeitem.ts), upgrade search query and
                              ranking (upgrades.ts), types

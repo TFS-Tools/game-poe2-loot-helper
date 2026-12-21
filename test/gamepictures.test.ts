@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { ddsToPng } from '../src/icons/dds';
 import { choosePicture, type ArtTables } from '../src/icons/art';
 import { GameTable } from '../src/icons/table';
+import { pictureRequests } from '../src/shared/pictures';
+import type { Overview } from '../src/shared/types';
 import { GamePictures } from '../src/main/gamepictures';
 
 /** Uncompressed DDS as the game stores item pictures (RGBA, 148-byte header). */
@@ -49,12 +51,46 @@ describe('game pictures', () => {
   });
 
   it('chooses by unique name, otherwise by base', () => {
-    const t: ArtTables = { uniques: new Map([['Headhunter', ['u/gone.dds', 'u/hh.dds']]]), bases: new Map([['Heavy Belt', ['b/belt.dds']]]) };
+    const t: ArtTables = { uniques: new Map([['Headhunter', ['u/gone.dds', 'u/hh.dds']]]), bases: new Map([['Heavy Belt', ['b/belt.dds']]]), supports: new Map(), effects: new Map(), items: new Map() };
     const exists = (p: string) => p !== 'u/gone.dds';
     expect(choosePicture({ key: 'a', title: 'Headhunter', base: 'Heavy Belt', unique: true }, t, exists)).toBe('u/hh.dds');
     expect(choosePicture({ key: 'b', title: 'Grim Knot', base: 'Heavy Belt' }, t, exists)).toBe('b/belt.dds');
     // A unique never gets the picture of its base.
     expect(choosePicture({ key: 'c', title: 'Unknown', base: 'Heavy Belt', unique: true }, t, exists)).toBeUndefined();
+  });
+
+  it('chooses gem icons: support, skill, otherwise the gem itself', () => {
+    const t: ArtTables = { uniques: new Map(), bases: new Map(), supports: new Map([['G/Sup', 'sup.dds']]), effects: new Map([['NovaPlayer', 'nova.dds']]), items: new Map([['G/Sup', 'gem1.dds'], ['G/Rare', 'gem2.dds'], ['G/Nova', 'gem3.dds']]) };
+    const pick = (gemId?: string, effectId?: string) => choosePicture({ key: 'g', gemId, effectId }, t, () => true);
+    expect(pick('G/Sup', 'SupPlayer')).toBe('sup.dds');
+    expect(pick('G/Nova', 'NovaPlayer')).toBe('nova.dds');
+    expect(pick(undefined, 'NovaPlayer')).toBe('nova.dds'); // granted by an item
+    expect(pick('G/Rare', 'RarePlayer')).toBe('gem2.dds');
+    expect(pick('G/None')).toBeUndefined();
+  });
+
+  it('decodes BC1 icons, with and without transparency', () => {
+    const block = (c0: number, c1: number, bits: number) => {
+      const b = Buffer.alloc(8);
+      b.writeUInt16LE(c0, 0);
+      b.writeUInt16LE(c1, 2);
+      b.writeUInt32LE(bits, 4);
+      return b;
+    };
+    // First four pixels use the colours 0, 1, 2, 3.
+    const icon = (b: Buffer) => { const d = Buffer.concat([dds(4, 4, [], 71).subarray(0, 148), b]); return readPng(ddsToPng(d, 'icon.dds')).pixels.slice(0, 4); };
+    expect(icon(block(0xf800, 0x001f, 0b11100100))).toEqual([[255, 0, 0, 255], [0, 0, 255, 255], [170, 0, 85, 255], [85, 0, 170, 255]]);
+    expect(icon(block(0x001f, 0xf800, 0b11100100))).toEqual([[0, 0, 255, 255], [255, 0, 0, 255], [128, 0, 128, 255], [0, 0, 0, 0]]);
+  });
+
+  it('asks for each item and gem once', () => {
+    const gem = { name: 'Ice Nova', support: false, enabled: true, gemId: 'G/Nova', effectId: 'NovaPlayer' };
+    const ov = { gear: [{ slot: 'Belt', item: { name: 'X, Heavy Belt', title: 'X', base: 'Heavy Belt', rarity: 'RARE' } }, { slot: 'Helmet', item: null }], jewels: [], gemGroups: [{ gems: [gem, gem, { name: 'Old', support: false, enabled: true }] }] };
+    expect(pictureRequests(ov as unknown as Overview)).toEqual([
+      { key: 'X, Heavy Belt', title: 'X', base: 'Heavy Belt', unique: false },
+      { key: 'gem:G/Nova', gemId: 'G/Nova', effectId: 'NovaPlayer' },
+    ]);
+    expect(pictureRequests(undefined)).toEqual([]);
   });
 
   it('reads texts and references from a game table', () => {
@@ -74,7 +110,7 @@ describe('game pictures', () => {
 });
 
 describe('GamePictures', () => {
-  const item = (name: string) => ({ name, title: name, base: 'Heavy Belt', rarity: 'RARE' as const, corrupted: false, mods: [], raw: '' });
+  const item = (name: string) => ({ key: name, base: 'Heavy Belt' });
 
   it('asks once per item, also for items without a picture', async () => {
     const read = vi.fn(async () => ({ A: 'data:image/png;base64,AA' }));

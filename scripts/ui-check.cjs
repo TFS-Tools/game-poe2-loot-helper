@@ -64,6 +64,7 @@ module.exports = (out) => {
         await until(wc, `${pictures}.some(Boolean)`, 15_000).catch(() => log.push('no pictures (game not installed?)'));
         const shown = await js(wc, pictures);
         log.push(`pictures loaded: ${shown.filter(Boolean).length} of ${await js(wc, `document.querySelectorAll('#doll .cell.filled, #belt-items .cell.filled, #jewels .jewel').length`)} items`);
+        log.push(`gem icons: ${await js(wc, `[...document.querySelectorAll('.gem-icon')].filter((i) => i.naturalWidth > 0).length`)} of ${await js(wc, `document.querySelectorAll('.gem-active, .supports li').length`)} gems`);
         // A new size and a first capture make the hidden window paint; otherwise it returns an old frame.
         win.setSize(1361, 961);
         await wait(300);

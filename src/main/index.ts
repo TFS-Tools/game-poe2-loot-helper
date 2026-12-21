@@ -30,6 +30,7 @@ import { UPGRADE_SLOTS, weightedSearchUrl, type TradeQuery } from '../shared/upg
 import { runUpgradeSearch, SearchCancelled } from './upgradesearch';
 import { fitForSlot, parseTargetBuild, type Fit, type TargetBuild } from '../shared/targets';
 import { buildFromLink } from '../shared/targetlink';
+import { pictureRequests } from '../shared/pictures';
 import { makeTarget, targetName } from '../shared/targetstore';
 import { judgeItem } from '../shared/verdict';
 import { Engine } from './engine';
@@ -261,15 +262,11 @@ function setTarget(xml: string, name: string, source: 'paste' | 'file' | 'link',
 }
 
 
-/** Pictures of all items shown, from the installed game. */
+/** Pictures of the items and gems shown, from the installed game. */
 const pictures = new GamePictures(pictureReader(join(__dirname, 'icons.mjs'), log), () => pushView(), log);
 
-function shownItems(ov: Overview | undefined) {
-  return [...(ov?.gear ?? []), ...(ov?.jewels ?? [])].flatMap((g) => (g.item ? [g.item] : []));
-}
-
 function view(): BuildView {
-  return { build: store.build, settings: store.settings, overview, pictures: pictures.get(shownItems(overview)), engine: engineState, engineError, loadMs, hotkeyActive, target: targetView(), update: updateState() };
+  return { build: store.build, settings: store.settings, overview, pictures: pictures.get(pictureRequests(overview)), engine: engineState, engineError, loadMs, hotkeyActive, target: targetView(), update: updateState() };
 }
 
 let mainWin: BrowserWindow | null = null;

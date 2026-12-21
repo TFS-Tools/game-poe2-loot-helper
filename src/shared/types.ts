@@ -43,6 +43,9 @@ export interface Gem {
   quality?: number;
   support: boolean;
   enabled: boolean;
+  /** Ids in the game's tables, for the picture: gem item and granted effect. */
+  gemId?: string;
+  effectId?: string;
 }
 
 export interface GemGroup {
@@ -194,7 +197,7 @@ export interface BuildView {
   build?: StoredBuild;
   settings: Settings;
   overview?: Overview;
-  /** Item pictures from the installed game: item name → data URL. */
+  /** Item and gem pictures from the installed game: key (see pictures.ts) → data URL. */
   pictures: Record<string, string>;
   engine: 'starting' | 'ready' | 'failed';
   engineError?: string;

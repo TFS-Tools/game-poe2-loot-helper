@@ -1,18 +1,24 @@
 import { crc32, deflateSync } from 'node:zlib';
+import { decodeBc1 } from './bc1';
 
 const HEADER = 148; // DDS header with DX10 part
 const DXGI_RGBA8 = 28;
+const DXGI_BC1 = 71;
 
-/** One item picture from the game files (uncompressed DDS) as a PNG file. */
+/** One picture from the game files as a PNG file: items are uncompressed, gem icons BC1. */
 export function ddsToPng(dds: Uint8Array, path: string): Buffer {
   const b = Buffer.from(dds.buffer, dds.byteOffset, dds.byteLength);
-  if (b.length < HEADER || b.toString('latin1', 0, 4) !== 'DDS ' || b.toString('latin1', 84, 88) !== 'DX10' || b.readUInt32LE(128) !== DXGI_RGBA8) {
+  if (b.length < HEADER || b.toString('latin1', 0, 4) !== 'DDS ' || b.toString('latin1', 84, 88) !== 'DX10') {
     throw new Error(`${path}: unknown picture format`);
   }
   const height = b.readUInt32LE(12);
   const width = b.readUInt32LE(16);
-  if (!width || !height || b.length < HEADER + width * height * 4) throw new Error(`${path}: wrong picture size`);
-  const pixels = b.subarray(HEADER, HEADER + width * height * 4);
+  const format = b.readUInt32LE(128);
+  if (format !== DXGI_RGBA8 && format !== DXGI_BC1) throw new Error(`${path}: unknown picture format`);
+  const size = format === DXGI_BC1 ? Math.ceil(width / 4) * Math.ceil(height / 4) * 8 : width * height * 4;
+  if (!width || !height || b.length < HEADER + size) throw new Error(`${path}: wrong picture size`);
+  const data = b.subarray(HEADER, HEADER + size);
+  const pixels = format === DXGI_BC1 ? decodeBc1(data, width, height) : data;
   // Flasks: front, back and liquid lie next to each other.
   if (/\/flasks\//i.test(path) && width > height) return encodePng(stackFlask(pixels, width, height), Math.floor(width / 3), height);
   return encodePng(pixels, width, height);

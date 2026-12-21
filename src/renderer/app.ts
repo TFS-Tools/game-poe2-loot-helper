@@ -1,5 +1,6 @@
 import type { Api } from '../main/preload';
-import type { BuildView, GearSlot, ItemInfo, Overview, PobFileEntry, SkillDps, Stats, UpgradeCandidate, UpgradeRun, UpgradeSlotResult } from '../shared/types';
+import { gemPictureKey, itemPictureKey } from '../shared/pictures';
+import type { BuildView, GearSlot, Gem, ItemInfo, Overview, PobFileEntry, SkillDps, Stats, UpgradeCandidate, UpgradeRun, UpgradeSlotResult } from '../shared/types';
 import { UPGRADE_SLOTS } from '../shared/upgrades';
 import { fitAgainst } from '../shared/targets';
 import { acceleratorFromEvent, formatHotkey, validateHotkey } from '@poe2/core/hotkey';
@@ -74,7 +75,18 @@ async function run(button: HTMLButtonElement, action: () => Promise<{ ok: boolea
 // ---------- Items: pictures and tooltip ----------
 
 /** Picture from the installed game; none if the game was not found or does not know the item. */
-const iconFor = (item: ItemInfo): string | undefined => current?.pictures[item.name];
+const iconFor = (item: ItemInfo): string | undefined => current?.pictures[itemPictureKey(item)];
+
+/** Gem icon, or null without a picture – the name is always shown next to it. */
+function gemIcon(gem: Gem): HTMLElement | null {
+  const url = current?.pictures[gemPictureKey(gem)];
+  if (!url) return null;
+  const img = el('img', 'gem-icon');
+  img.src = url;
+  img.alt = '';
+  img.addEventListener('error', () => img.remove());
+  return img;
+}
 
 const rarityCls = (item: ItemInfo) => `rarity-${item.rarity.toLowerCase()}`;
 
@@ -212,13 +224,13 @@ function renderGemGroups(ov: Overview) {
       const box = el('div', `gem-group${g.main ? ' main' : ''}${g.enabled ? '' : ' off'}`);
       actives.forEach((a, i) => {
         const lv = [a.level !== undefined ? String(a.level) : '', a.quality ? `${a.quality}%` : ''].filter(Boolean).join(' / ');
-        box.append(el('div', 'gem-active', el('span', '', a.name), lv && el('span', 'lv', lv)));
+        box.append(el('div', 'gem-active', gemIcon(a), el('span', 'gem-name', a.name), lv && el('span', 'lv', lv)));
         if (i === 0) {
           const tags = [g.main && 'Main skill', g.fromItem && 'from item', !g.enabled && 'disabled', g.label].filter(Boolean).join(' · ');
           if (tags) box.append(el('div', 'tag-line', tags));
         }
       });
-      if (supports.length) box.append(el('ul', 'supports', ...supports.map((s) => el('li', s.enabled ? '' : 'off', s.name))));
+      if (supports.length) box.append(el('ul', 'supports', ...supports.map((s) => el('li', s.enabled ? '' : 'off', gemIcon(s), el('span', '', s.name)))));
       return box;
     }),
   );

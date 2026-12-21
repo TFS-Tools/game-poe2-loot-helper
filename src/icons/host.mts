@@ -1,9 +1,10 @@
-import { choosePicture, type PictureRequest } from './art';
+import type { PictureRequest } from '../shared/pictures';
+import { choosePicture } from './art';
 import { ddsToPng } from './dds';
 import { GameFiles, readArtTables } from './gamefiles';
 
 /**
- * Item pictures from the installed game – a short-lived process of its own, because the game's file
+ * Item and gem pictures from the installed game – a short-lived process of its own, because the game's file
  * index needs several hundred MB while it is open. Argument: game folder. stdin: PictureRequest[] as
  * JSON. stdout: { pictures: { key: data URL }, errors: string[] } as JSON. Only reads game files.
  */
