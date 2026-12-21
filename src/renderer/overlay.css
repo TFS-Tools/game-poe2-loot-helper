@@ -1,4 +1,7 @@
 html, body { background: transparent; overflow: hidden; user-select: none; }
+/* Taller than the screen: scroll with the wheel. */
+body { max-height: 100vh; overflow-y: auto; }
+body::-webkit-scrollbar { display: none; }
 /* No transparent margin: transparent window areas would still catch clicks meant for the game. */
 #root { display: inline-block; }
 body.dragging, body.dragging * { cursor: grabbing !important; }
@@ -34,16 +37,11 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .verdict.warning { border-color: rgba(217,112,95,.6); background: rgba(217,112,95,.12); }
 .verdict.warning .v { color: #ffb4a6; }
 
-.kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
-.kpi { padding: 6px 9px; border-radius: 8px; background: rgba(255,244,225,.04); border: 1px solid var(--line); }
-.kpi span { display: block; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.kpi strong { font: 600 16px var(--font-display); font-variant-numeric: tabular-nums; }
-
 .warns { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
 .warns li { font-size: 12.5px; color: #ffb4a6; padding-left: 18px; position: relative; }
 .warns li::before { content: "⚠"; position: absolute; left: 0; }
 
-.changes { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; margin: 8px 0 0; font-size: 12.5px; }
+.changes { display: grid; grid-template-columns: 1fr auto 1fr auto; gap: 2px 10px; margin: 8px 0 0; font-size: 12.5px; }
 .changes dt { color: var(--muted); }
 .changes dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
 
@@ -71,6 +69,18 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .foot a:hover { color: var(--text); }
 
 .card-error .msg { margin-top: 8px; font-size: 13px; color: var(--muted); }
+
+/* What each modifier changes; modifiers that do not fit the character are dimmed. */
+.effects { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line-strong); font-size: 12.5px; }
+.mods { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; line-height: 1.3; }
+.mods li { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: baseline; }
+.mods .mod { color: #a9b8f0; white-space: pre-line; }
+.mods.lost .mod { color: var(--muted); }
+.mods .eff { display: flex; flex-direction: column; align-items: flex-end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mods .eff b { font-weight: 600; }
+.mods .dim { opacity: .42; }
+.eff-head { margin: 8px 0 4px; padding-top: 7px; border-top: 1px solid var(--line); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eff-wait { color: var(--faint); font-size: 12px; }
 
 /* "Fits your build" (target build) */
 .fit { margin-top: 8px; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: rgba(255,244,225,.03); font-size: 12.5px; }

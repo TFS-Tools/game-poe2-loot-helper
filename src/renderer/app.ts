@@ -502,6 +502,8 @@ function render(v: BuildView) {
   current = v;
   localSlots = new Set((v.build?.equips ?? []).map((e) => e.slot));
   renderHotkey(v);
+  $<HTMLInputElement>('overlay-quick').checked = !v.settings.overlayStays;
+  $('overlay-place').hidden = !v.settings.overlayStays;
 
   const engine = $('engine-state');
   engine.className = `engine-state ${v.engine}`;
@@ -697,6 +699,7 @@ $<HTMLButtonElement>('target-clear').addEventListener('click', (e) => void run(e
 api.onNotice((n) => message(n.text, n.kind));
 
 $('hk-record').addEventListener('click', () => (recording ? stopRecording() : startRecording()));
+$('overlay-quick').addEventListener('change', (e) => void api.setOverlayStays(!(e.target as HTMLInputElement).checked));
 $('overlay-reset').addEventListener('click', () => void api.resetOverlayPosition().then(() => message('The overlay appears next to the cursor again.')));
 $<HTMLButtonElement>('reset-equips').addEventListener('click', (e) =>
   void run(e.currentTarget as HTMLButtonElement, () => api.resetEquips(), 'Local item changes were undone.'),

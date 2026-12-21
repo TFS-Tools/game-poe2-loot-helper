@@ -145,16 +145,37 @@ local function equipped()
 	return gear, jewels
 end
 
+-- PoB keeps the effect of radius jewels until a jewel changes, but the first passive it calculates after
+-- that still gets the old one. So the kept effects are dropped before every calculation.
+local function dropJewelCache()
+	GlobalCache.cachedData.CALCULATOR.radiusJewelData = nil
+end
+
+-- PoB's calculator for "what if" questions, and the numbers of the build as it is.
+local function calculator()
+	dropJewelCache()
+	local calcFunc, base = build.calcsTab:GetMiscCalculator()
+	return function(...)
+		dropJewelCache()
+		return calcFunc(...)
+	end, base
+end
+
 -- DPS of every enabled skill group, each calculated as if it were the main skill – the same number
 -- PoB shows when that skill is selected. Uses PoB's calculator overrides, so the build is unchanged.
-local function skillDps()
-	local calcFunc = build.calcsTab:GetMiscCalculator()
+local function skillDps(override)
+	local calcFunc = calculator()
 	local res = {}
 	for i, group in ipairs(build.skillsTab.socketGroupList) do
 		local skills = group.displaySkillList
 		if group.enabled ~= false and skills and #skills > 0 then
 			local active = skills[group.mainActiveSkill or 1] or skills[1]
-			local ok, out = pcall(calcFunc, { mainSocketGroup = i, weaponSet = group.usingSkillSet })
+			local ok, out = pcall(calcFunc, {
+				mainSocketGroup = i,
+				weaponSet = group.usingSkillSet,
+				repSlotName = override and override.repSlotName,
+				repItem = override and override.repItem,
+			})
 			local dps = ok and out and (out.CombinedDPS or out.TotalDPS) or 0
 			if dps >= 1 and active.activeEffect and active.activeEffect.grantedEffect then
 				local stats = {}
@@ -355,7 +376,7 @@ function handlers.compare(req)
 	local item = parseItem(req.itemText)
 
 	local itemsTab = build.itemsTab
-	local calcFunc, base = build.calcsTab:GetMiscCalculator()
+	local calcFunc, base = calculator()
 	local weaponSet = build.calcsTab.mainEnv and build.calcsTab.mainEnv.weaponSet or 1
 	local before = pickStats(base)
 	local results = {}
@@ -380,6 +401,79 @@ function handlers.compare(req)
 		end
 	end
 	return { item = describeItem(item), slots = results, before = before }
+end
+
+-- What each mod of an item does: the character's numbers with the item, and again without each of its
+-- mods (PoB's own switch for a single mod line). side "gained" = the checked item, "lost" = the worn one.
+-- The build itself is never modified.
+function handlers.effects(req)
+	local itemsTab = build.itemsTab
+	local slot = itemsTab.slots[req.slot]
+	if not slot then
+		error("unknown slot " .. tostring(req.slot), 0)
+	end
+	local mainSkill = build.calcsTab.mainEnv and build.calcsTab.mainEnv.player.mainSkill
+	local types = mainSkill and mainSkill.skillTypes or {}
+	local res = {
+		full = {},
+		mods = {},
+		skill = {
+			attack = types[SkillType.Attack] or false,
+			spell = types[SkillType.Spell] or false,
+			minion = mainSkill and mainSkill.minion ~= nil or false,
+		},
+	}
+	local current = itemsTab.items[slot.selItemId]
+	local text = req.side == "lost" and (current and current:BuildRaw()) or req.side ~= "lost" and req.itemText
+	if not text then
+		return res -- the slot is empty
+	end
+	local item = parseItem(text)
+	local calcFunc = calculator()
+	local raw = item.raw
+	local function calc()
+		return pickStats(calcFunc({ repSlotName = req.slot, repItem = item }))
+	end
+	res.full = calc()
+	local function each(list, kind)
+		for _, ml in ipairs(list or {}) do
+			if ml.line and ml.line ~= "" then
+				local entry = { text = ml.line, kind = kind, inactive = (ml.modList == nil or ml.extra ~= nil) or nil, without = res.full }
+				if not entry.inactive and not ml.disabled then
+					-- "extra" as well: PoB still adds an item's bonus to socketed runes for a line that is only disabled.
+					ml.disabled, ml.extra = true, "off"
+					item.raw = raw .. "\n" .. #res.mods -- PoB tells radius jewels apart by their text
+					item:BuildModList()
+					entry.without = calc()
+					ml.disabled, ml.extra = nil, nil
+				end
+				res.mods[#res.mods + 1] = entry
+			end
+		end
+	end
+	each(item.enchantModLines, "enchant")
+	each(item.runeModLines, "rune")
+	each(item.implicitModLines, "implicit")
+	each(item.explicitModLines, item.rarity == "UNIQUE" and "unique" or "explicit")
+	return res
+end
+
+-- DPS of every damage skill with the item in the slot, each as if it were the main skill.
+function handlers.skillEffects(req)
+	local item = parseItem(req.itemText)
+	local before = skillDps()
+	local after = {}
+	for _, s in ipairs(skillDps({ repSlotName = req.slot, repItem = item })) do
+		after[s.group] = s.dps
+	end
+	local res = {}
+	for i, s in ipairs(before) do
+		if i > 6 then
+			break
+		end
+		res[i] = { name = s.part and (s.name .. " (" .. s.part .. ")") or s.name, before = s.dps, after = after[s.group] or 0 }
+	end
+	return { skills = res }
 end
 
 -- "What if": adds mod lines as PoB custom modifiers (like PoB's Config tab), recalculates, removes them
@@ -435,7 +529,7 @@ function handlers.evaluate(req)
 	if not slot then
 		error("unknown slot " .. tostring(req.slot), 0)
 	end
-	local calcFunc, base = build.calcsTab:GetMiscCalculator()
+	local calcFunc, base = calculator()
 	local current = itemsTab.items[slot.selItemId]
 	local results = {}
 	for _, entry in ipairs(req.items or {}) do

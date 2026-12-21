@@ -1,7 +1,8 @@
 import type { Api } from '../main/preload';
 import type { OverlayContent } from '../shared/types';
+import type { ItemEffects, ModEffect } from '../shared/effects';
 import { fitCount, type Fit } from '../shared/targets';
-import { VERDICT_TEXT, type SlotVerdict } from '../shared/verdict';
+import { VERDICT_TEXT, type Change, type SlotVerdict } from '../shared/verdict';
 import { compact, fmt } from './format';
 
 declare global {
@@ -29,13 +30,12 @@ const SLOT_NAMES: Record<string, string> = {
 const slotName = (s: string) => SLOT_NAMES[s] ?? s.toLowerCase();
 
 const sign = (n: number) => (n > 0 ? '+' : n < 0 ? '−' : '±');
-const cls = (n: number, eps = 0) => (n > eps ? 'up' : n < -eps ? 'down' : 'flat');
 const pctText = (p: number) => `${sign(p)}${fmt(Math.abs(Math.round(p * 10) / 10))}%`;
 
 /** "+8 % DPS · +210 EHP" – the short line under the verdict. */
-function summary(v: SlotVerdict): string {
+function summary(v: SlotVerdict, skill?: string): string {
   const parts: string[] = [];
-  if (Math.abs(v.dpsPct) >= 0.1) parts.push(`${pctText(v.dpsPct)} DPS`);
+  if (Math.abs(v.dpsPct) >= 0.1) parts.push(`${pctText(v.dpsPct)} DPS${skill ? ` (${skill})` : ''}`);
   if (Math.abs(Math.round(v.ehpDelta)) >= 1) parts.push(`${sign(v.ehpDelta)}${compact(Math.abs(Math.round(v.ehpDelta)))} EHP`);
   return parts.join(' · ') || 'No change to damage or effective health';
 }
@@ -113,34 +113,52 @@ function weightedButton(slot: string): HTMLElement | null {
   return b;
 }
 
+const amount = (c: Change) => `${c.good ? '▲' : '▼'} ${sign(c.delta)}${Math.abs(c.delta) >= 10_000 ? compact(Math.abs(c.delta)) : fmt(Math.abs(c.delta))}${c.unit ?? ''} ${c.label}`;
+
+function modRow(m: ModEffect): HTMLElement {
+  return el('li', m.dim ? 'dim' : '', el('span', 'mod', m.text), el('span', 'eff', ...m.changes.map((c) => el('b', c.good ? 'up' : 'down', amount(c)))));
+}
+
+/** What each mod gives, then – below the line – what goes missing, and the damage of each skill. */
+function effectsBlock(e: ItemEffects, replaces: string | null): HTMLElement {
+  const box = el('div', 'effects');
+  if (e.gained?.length) box.append(el('ul', 'mods', ...e.gained.map(modRow)));
+  // What does not fit and changes nothing is no loss.
+  const lost = e.lost?.filter((m) => !m.dim || m.changes.length);
+  if (lost?.length) box.append(el('div', 'eff-head', `Without ${replaces ?? 'your item'}`), el('ul', 'mods lost', ...lost.map(modRow)));
+  const skills = (e.skills ?? []).filter((s) => Math.abs(s.after - s.before) >= Math.max(1, s.before * 0.0005));
+  if (skills.length) {
+    skills.sort((a, b) => b.after - b.before - (a.after - a.before)); // gains first
+    box.append(
+      el('div', 'eff-head', 'DPS per skill'),
+      el('ul', 'mods', ...skills.map((s) => modRow({ text: s.name, dim: false, changes: [{ key: 'dps', label: 'DPS', delta: Math.round(s.after - s.before), good: s.after > s.before }] }))),
+    );
+  }
+  if (e.pending) box.append(el('div', 'eff-wait', 'Calculating each modifier…'));
+  return box;
+}
+
 function slotBlock(v: SlotVerdict, content: Extract<OverlayContent, { kind: 'check' }>, first: boolean): HTMLElement {
   const block = el('div', 'slot-block');
   block.append(
     el('div', 'slot-line', el('span', '', 'Instead of ', el('b', '', v.replaces ?? 'nothing'), ` (${slotName(v.slot)})`), equipButton(v, content, first)),
   );
-  block.append(el('div', `verdict ${v.kind}`, el('div', 'v', VERDICT_TEXT[v.kind]), el('div', 'sub', summary(v))));
+  block.append(el('div', `verdict ${v.kind}`, el('div', 'v', VERDICT_TEXT[v.kind]), el('div', 'sub', summary(v, first ? content.mainSkill : undefined))));
   if (v.warnings.length) block.append(el('ul', 'warns', ...v.warnings.map((w) => el('li', '', w))));
   const fit = content.fits?.[v.slot];
   if (fit) block.append(fitBlock(fit, first));
   if (!first) return block;
 
-  block.append(
-    el(
-      'div',
-      'kpis',
-      el('div', 'kpi', el('span', '', `DPS · ${content.mainSkill ?? 'main skill'}`), el('strong', cls(v.dpsPct, 0.05), pctText(v.dpsPct))),
-      el('div', 'kpi', el('span', '', 'Effective HP'), el('strong', cls(v.ehpDelta, 0.5), `${sign(v.ehpDelta)}${compact(Math.abs(Math.round(v.ehpDelta)))}`)),
-    ),
-  );
   if (v.changes.length) {
     block.append(
       el(
         'dl',
         'changes',
-        ...v.changes.flatMap((c) => [el('dt', '', c.label), el('dd', c.good ? 'up' : 'down', `${sign(c.delta)}${fmt(Math.abs(c.delta))}${c.unit ?? ''}`)]),
+        ...[...v.changes].sort((a, b) => Number(b.good) - Number(a.good)).flatMap((c) => [el('dt', '', c.label), el('dd', c.good ? 'up' : 'down', `${sign(c.delta)}${fmt(Math.abs(c.delta))}${c.unit ?? ''}`)]),
       ),
     );
   }
+  if (content.effects?.slot === v.slot) block.append(effectsBlock(content.effects, v.replaces));
   const weighted = weightedButton(v.slot);
   if (weighted) block.append(el('div', 'weighted-line', weighted));
   return block;

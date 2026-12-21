@@ -33,7 +33,7 @@ The app has a **How to use** page with the steps; in short:
 1. **Load your character** (*Build source*): import it in Path of Building 2 and save – the app reloads it on every
    save. Or link your public poe.ninja profile, or paste a PoB code.
 2. **See where your build stands** (*Character*).
-3. **Check items you find**: hover over an item in game and press **Alt+D** – better, worse or a trade-off, with
+3. **Check items you find**: hover over an item in game and press **F4** – better, worse or a trade-off, with
    warnings first.
 4. **Find upgrades** within a budget (*Upgrades*).
 5. Optional: **follow a guide** (*Target build*) and **ask an AI assistant** (*AI connection*).
@@ -143,7 +143,7 @@ resistances …; a unique: that unique).
 
 ## Item check
 
-Hover over an item in game and press the hotkey (default **Alt+D**, changeable on the *Item check* page). The
+Hover over an item in game and press the hotkey (default **F4**, changeable on the *Item check* page). The
 overlay answers within a fraction of a second:
 
 - **Verdict:** better for your build, worse, a trade-off or about the same – from the change in DPS of your main skill
@@ -153,6 +153,9 @@ overlay answers within a fraction of a second:
 - **Changes:** DPS, effective HP, life, energy shield, mana, resistances, max physical hit, evasion, armour,
   deflection, free spirit and attributes. Rings are checked in both slots (best first), weapons in the weapon set
   your build uses.
+- **Each modifier:** what every modifier of the item gives you (▲ +230 Life, ▼ −420 DPS), below that what you lose with
+  the item you wear, and the DPS change of each skill. Path of Building calculates the item with and without the
+  modifier. Modifiers that do not fit your character (attack or spell, attributes) are dimmed.
 - **Equip in my build** puts the item into the local copy of your build – no new import needed. The character page
   shows "1 item changed since" with a *Reset* button; local items are applied on top of every load and kept after a
   poe.ninja refresh until poe.ninja has seen the change.
@@ -160,7 +163,9 @@ overlay answers within a fraction of a second:
   mod weighted for your build, only items scoring higher than what you wear, best first; weighting and budget as on
   the *Upgrades* page. Sign in on the trade site there; the app sends no trade request for it.
 
-The overlay stays open until you close it (× or Esc), can be dragged from anywhere and remembers its position.
+The overlay appears beside the item and closes when you move the mouse away (you can still move onto it to click). If
+you prefer it to stay open until you close it (× or Esc) and to remember its position, switch this on the *Item check*
+page.
 
 ## Character page
 

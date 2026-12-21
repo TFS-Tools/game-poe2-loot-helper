@@ -50,7 +50,7 @@ const ATTRS = [
 ] as const;
 
 /** Rows shown in the overlay, in this order (DPS and EHP are shown separately). */
-const ROWS: [key: string, label: string, unit?: '%' | ''][] = [
+export const ROWS: [key: string, label: string, unit?: '%' | ''][] = [
   ['Life', 'Life'],
   ['EnergyShield', 'Energy shield'],
   ['Mana', 'Mana'],

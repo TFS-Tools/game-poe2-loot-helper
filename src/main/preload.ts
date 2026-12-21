@@ -48,6 +48,7 @@ const api = {
   useTargetFile: (path: string): Promise<Result> => ipcRenderer.invoke('target:use-file', path),
   clearTarget: (): Promise<Result> => ipcRenderer.invoke('target:clear'),
   setHotkey: (acc: string): Promise<Result> => ipcRenderer.invoke('settings:hotkey', acc),
+  setOverlayStays: (on: boolean): Promise<Result> => ipcRenderer.invoke('settings:overlay-stays', on),
   resetOverlayPosition: (): Promise<Result> => ipcRenderer.invoke('settings:reset-overlay'),
 
   /** Upgrade search: anonymous trade searches, only on click; buying stays with the user. */

@@ -146,10 +146,12 @@ export interface NinjaCharacter {
 
 export interface Settings {
   ninja?: NinjaCharacter;
-  /** Item check hotkey (Electron accelerator), e.g. "Alt+D". */
+  /** Item check hotkey (Electron accelerator), e.g. "F4". */
   hotkey: string;
   /** Where the user left the overlay. */
   overlayPosition?: { x: number; y: number };
+  /** true: the overlay stays open at its saved place; otherwise it appears beside the item and closes when the mouse leaves. */
+  overlayStays?: boolean;
   /** Optional AI connection: the MCP server (dist/mcp.js) answers only while this is on. */
   mcp?: boolean;
 }
@@ -242,6 +244,8 @@ export type OverlayContent =
       /** Fit with the target build per slot (only with a target build). */
       fits?: Record<string, import('./targets').Fit>;
       targetName?: string;
+      /** What each mod and skill changes in the best slot; arrives shortly after the verdict. */
+      effects?: import('./effects').ItemEffects;
     }
   | { kind: 'error'; message: string };
 

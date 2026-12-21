@@ -2,7 +2,7 @@
 //   npx electron scripts/run-hidden.cjs scripts/check-ui.cjs <output folder>
 // Windows stay hidden, a separate profile is used, no global hotkey is registered and no keys are
 // sent: the item check is called directly with fixture item texts.
-const { app, clipboard, shell } = require('electron');
+const { app, BrowserWindow, clipboard, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -25,7 +25,13 @@ module.exports = (out) => {
   const log = [];
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const snap = async (wc, name) => {
-    wc.invalidate();
+    // A hidden window only paints again after a resize.
+    const win = BrowserWindow.fromWebContents(wc);
+    const [w, h] = win.getSize();
+    win.setSize(w, h + 1);
+    await wait(200);
+    win.setSize(w, h);
+    await wc.capturePage();
     await wait(400);
     fs.writeFileSync(path.join(out, name), (await wc.capturePage()).toPNG());
   };
@@ -59,9 +65,10 @@ module.exports = (out) => {
     await overlayWc.executeJavaScript(`document.getElementById('root').replaceChildren()`);
     const t0 = Date.now();
     await globalThis.__companionTest.itemCheck(text);
-    await until(overlayWc, `!!document.querySelector('#root .card')`);
+    await until(overlayWc, `!!document.querySelector('#root .card') && !document.querySelector('.eff-wait')`);
     log.push(`${name}: overlay after ${Date.now() - t0} ms`);
     log.push(`  ${flat(await overlayWc.executeJavaScript(`document.getElementById('root').innerText`))}`);
+    log.push(`  size: ${await overlayWc.executeJavaScript(`document.querySelector('.card').offsetWidth + 'x' + document.querySelector('.card').offsetHeight`)}`);
     await snap(overlayWc, `${name}.png`);
   }
 

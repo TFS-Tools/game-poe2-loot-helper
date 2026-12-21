@@ -3,6 +3,7 @@ import { existsSync, readFileSync, renameSync, unwatchFile, watchFile, writeFile
 import { basename, join } from 'node:path';
 import { decodeBuildCode, encodeBuildCode, MAX_CODE_LENGTH, normalizeBuildCode } from '../shared/buildcode';
 import { readItemText as readGameItemText } from '@poe2/core/clipboard';
+import { modEffects, profileOf, type EffectsPart, type ItemEffects, type SkillChange } from '../shared/effects';
 import { validateHotkey } from '@poe2/core/hotkey';
 import { foregroundWindowHandle } from '@poe2/core/win32';
 import { keepWindowFrameClean } from '@poe2/core/window';
@@ -50,7 +51,7 @@ import { findBuildsDir, listBuildFiles, readBuildFile, watchBuildFile } from './
  */
 
 const GAME_TITLE = 'Path of Exile 2';
-const DEFAULT_HOTKEY = 'Alt+D';
+const DEFAULT_HOTKEY = 'F4';
 const MAX_ITEM_TEXT = 20_000;
 const MAX_EQUIPS = 30;
 
@@ -110,7 +111,7 @@ function sanitizeSettings(v: unknown): Settings {
   const pos = s.overlayPosition as Record<string, unknown> | undefined;
   const overlayPosition =
     pos && Number.isFinite(pos.x) && Number.isFinite(pos.y) ? { x: Math.round(pos.x as number), y: Math.round(pos.y as number) } : undefined;
-  return { ninja: sanitizeNinja(s.ninja), hotkey, ...(overlayPosition ? { overlayPosition } : {}), ...(s.mcp === true ? { mcp: true } : {}) };
+  return { ninja: sanitizeNinja(s.ninja), hotkey, ...(overlayPosition ? { overlayPosition } : {}), ...(s.overlayStays === true ? { overlayStays: true } : {}), ...(s.mcp === true ? { mcp: true } : {}) };
 }
 
 function sanitizeTarget(v: unknown): StoredTarget | undefined {
@@ -294,6 +295,7 @@ async function setBuild(code: string, source: BuildSource, extra: Pick<StoredBui
   const ov = await calculate(code, extra.equips);
   if (source.kind !== 'file') stopWatchingFile();
   overview = ov;
+  checkRun++;
   engineError = undefined; // a problem with an earlier build is over
   store.build = { code, source, importedAt: new Date().toISOString(), ...extra };
   if (!store.build.equips?.length) delete store.build.equips;
@@ -386,11 +388,15 @@ const overlay = new Overlay({
     store.settings.overlayPosition = p;
     saveStore();
   },
+  // Tests look at the overlay while the real mouse is somewhere else.
+  stays: () => !!store.settings.overlayStays || !!process.env.COMPANION_TEST,
 });
 
 let checkBusy = false;
 let lastItemText: string | null = null;
 let lastContent: OverlayContent | null = null;
+/** Counts item checks and changes to the build: effects calculated for an older state are dropped. */
+let checkRun = 0;
 
 function showOverlay(content: OverlayContent) {
   lastContent = content;
@@ -417,6 +423,8 @@ function readItemText(): Promise<string> {
 async function itemCheck(textOverride?: string) {
   if (checkBusy) return; // one key press = one check
   checkBusy = true;
+  const run = ++checkRun;
+  overlay.markItem();
   try {
     const text = textOverride ?? (await readItemText());
     if (!looksLikeItem(text)) {
@@ -470,13 +478,36 @@ async function itemCheck(textOverride?: string) {
       mainSkill: overview.mainSkill,
       ms,
       ...(target ? { fits, targetName: store.target?.name } : {}),
+      effects: { slot: verdicts[0].slot, pending: true },
     });
+    void addEffects(run, text, verdicts[0].slot);
     log(`item check: ${result.item.name} in ${ms} ms`);
   } catch (err) {
     log(`item check failed: ${message(err)}`);
     showOverlay({ kind: 'error', message: message(err) });
   } finally {
     checkBusy = false;
+  }
+}
+
+/** Adds what each mod and skill changes to the open overlay, step by step; the verdict is already there. */
+async function addEffects(run: number, itemText: string, slot: string) {
+  const current = () => run === checkRun && lastContent?.kind === 'check' && !!overview;
+  const add = (more: Partial<ItemEffects>) => {
+    if (!current() || lastContent?.kind !== 'check') return false;
+    lastContent = { ...lastContent, effects: { ...lastContent.effects, slot, ...more } };
+    return overlay.update(lastContent);
+  };
+  try {
+    for (const side of ['gained', 'lost'] as const) {
+      const { result } = await engine.request<EffectsPart>('effects', { slot, side, itemText });
+      if (!overview || !add({ [side]: modEffects(result, side, profileOf(overview.stats, result.skill)) })) return;
+    }
+    const { result } = await engine.request<{ skills: SkillChange[] }>('skillEffects', { slot, itemText });
+    add({ skills: result.skills, pending: false });
+  } catch (err) {
+    log(`item check: effects of single mods not available: ${message(err)}`);
+    add({ pending: false });
   }
 }
 
@@ -492,7 +523,11 @@ async function equipLast(slot: string): Promise<{ ok: boolean; error?: string }>
     store.build.equips = equips.slice(-MAX_EQUIPS);
     saveStore();
     pushView();
-    if (lastContent?.kind === 'check') showOverlay({ ...lastContent, equipped: slot });
+    checkRun++;
+    if (lastContent?.kind === 'check') {
+      lastContent = { ...lastContent, equipped: slot, ...(lastContent.effects ? { effects: { ...lastContent.effects, pending: false } } : {}) };
+      overlay.update(lastContent);
+    }
     log(`equipped ${name} in ${slot}`);
     return { ok: true };
   } catch (err) {
@@ -685,6 +720,15 @@ function registerIpc() {
   ipcMain.handle('settings:reset-overlay', (): Result => {
     delete store.settings.overlayPosition;
     saveStore();
+    return ok();
+  });
+
+  ipcMain.handle('settings:overlay-stays', (_e, on: unknown): Result => {
+    if (on === true) store.settings.overlayStays = true;
+    else delete store.settings.overlayStays;
+    overlay.hide();
+    saveStore();
+    pushView();
     return ok();
   });
 

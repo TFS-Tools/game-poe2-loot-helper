@@ -3,11 +3,13 @@ import { join } from 'node:path';
 import type { OverlayContent } from '../shared/types';
 import { focusWindowByTitle, foregroundWindowTitle } from '@poe2/core/win32';
 import { log } from './log';
+import { besideItem, LeaveWatch } from './overlayplace';
 
 /**
  * Item check overlay, built like the Price Check overlay: a frameless window above the game that
- * appears without taking the focus, stays open until closed (× or Esc), can be dragged from anywhere
- * and remembers where it was left. No timers that hide it, no automatic actions.
+ * appears without taking the focus and can be dragged from anywhere. It appears beside the item and
+ * closes when the mouse leaves; or, if the player prefers, stays open until closed (× or Esc) and
+ * remembers where it was left. No automatic actions in the game.
  */
 
 const WIDTH = 380;
@@ -17,6 +19,8 @@ export interface OverlayOptions {
   gameTitle: string;
   getPosition: () => { x: number; y: number } | undefined;
   savePosition: (p: { x: number; y: number }) => void;
+  /** true = stays open at its saved place, false = beside the item until the mouse leaves. */
+  stays: () => boolean;
 }
 
 export class Overlay {
@@ -25,6 +29,10 @@ export class Overlay {
   private drag: { cursor: Electron.Point; bounds: Electron.Rectangle } | null = null;
   private cursorAtCheck = { x: 0, y: 0 };
   private watch: NodeJS.Timeout | null = null;
+  private leave: NodeJS.Timeout | null = null;
+  /** Wanted on screen (it becomes visible once its size is known). */
+  private open = false;
+  private fresh = false;
   private gameWasFront = true;
   private quitting = false;
 
@@ -48,7 +56,7 @@ export class Overlay {
     win.setAlwaysOnTop(true, 'screen-saver');
     void win.loadFile(join(__dirname, 'overlay.html'));
     win.on('moved', () => {
-      if (!alive(win) || this.placing || this.drag) return;
+      if (!alive(win) || this.placing || this.drag || !this.opts.stays()) return;
       const { x, y } = win.getBounds();
       this.opts.savePosition({ x, y });
     });
@@ -71,17 +79,30 @@ export class Overlay {
     return alive(this.win) && this.win.getNativeWindowHandle().readBigUInt64LE(0) === handle;
   }
 
+  /** Remembers where the item is: called when the hotkey is pressed, before anything is calculated. */
+  markItem() {
+    this.cursorAtCheck = screen.getCursorScreenPoint();
+  }
+
   /** Sends new content; the overlay is placed once it reports its size. */
   show(content: OverlayContent) {
     if (!alive(this.win)) return;
-    this.cursorAtCheck = screen.getCursorScreenPoint();
+    this.open = this.fresh = true;
+    this.stopLeaveWatch();
     this.win.webContents.send('overlay:content', content);
+  }
+
+  /** More content for the item already shown; false if the overlay was closed in the meantime. */
+  update(content: OverlayContent): boolean {
+    if (!alive(this.win) || !this.open) return false;
+    this.win.webContents.send('overlay:content', content);
+    return true;
   }
 
   /** Called with the rendered size of the content. */
   place(size: { width: number; height: number }) {
     const win = this.win;
-    if (!alive(win)) return;
+    if (!alive(win) || !this.open) return;
     const width = Math.max(120, Math.ceil(Number(size.width) || WIDTH));
     const rawHeight = Math.ceil(Number(size.height) || 200);
     const origin = this.origin(width, rawHeight);
@@ -97,15 +118,18 @@ export class Overlay {
     if (!win.isVisible()) win.showInactive(); // the game keeps the focus
     win.setAlwaysOnTop(true, 'screen-saver');
     win.moveTop();
+    this.fresh = false;
     this.startWatch();
+    if (!this.opts.stays() && !this.leave) this.startLeaveWatch();
   }
 
   /** Open overlay stays where it is; otherwise the saved position; otherwise next to the cursor. */
   private origin(width: number, height: number) {
-    if (alive(this.win) && this.win.isVisible()) {
+    if (alive(this.win) && this.win.isVisible() && (this.opts.stays() || !this.fresh)) {
       const b = this.win.getBounds();
       return { x: b.x, y: b.y };
     }
+    if (!this.opts.stays()) return besideItem(this.cursorAtCheck, { width, height }, screen.getDisplayNearestPoint(this.cursorAtCheck).workArea);
     const saved = this.opts.getPosition();
     if (saved) {
       const area = screen.getDisplayNearestPoint(saved).workArea;
@@ -122,8 +146,10 @@ export class Overlay {
 
   hide() {
     if (!alive(this.win)) return;
+    this.open = false;
     this.endDrag();
     this.stopWatch();
+    this.stopLeaveWatch();
     this.returnFocus('overlay closed');
     this.win.hide();
   }
@@ -157,9 +183,24 @@ export class Overlay {
   endDrag() {
     if (!this.drag) return;
     this.drag = null;
-    if (!alive(this.win)) return;
+    if (!alive(this.win) || !this.opts.stays()) return;
     const { x, y } = this.win.getBounds();
     this.opts.savePosition({ x, y });
+  }
+
+  // ---------- Close when the mouse leaves the item (only the cursor position is read) ----------
+
+  private startLeaveWatch() {
+    const watch = new LeaveWatch(this.cursorAtCheck);
+    this.leave = setInterval(() => {
+      if (!alive(this.win) || this.drag) return;
+      if (watch.left(screen.getCursorScreenPoint(), this.win.getBounds())) this.hide();
+    }, 80);
+  }
+
+  private stopLeaveWatch() {
+    if (this.leave) clearInterval(this.leave);
+    this.leave = null;
   }
 
   // ---------- Stay on top after Alt+Tab ----------
@@ -189,6 +230,7 @@ export class Overlay {
   destroy() {
     this.quitting = true;
     this.stopWatch();
+    this.stopLeaveWatch();
     if (alive(this.win)) this.win.destroy();
   }
 }
