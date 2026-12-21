@@ -103,8 +103,14 @@ const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
 /** Character path as poe.ninja's profile pages use it: <account>/<league>/<character> */
 const profilePath = (c: NinjaCharacter) => `${encodeURIComponent(c.account)}/${encodeURIComponent(c.league)}/${encodeURIComponent(c.character)}`;
 
+/**
+ * Profile data with the item pictures, at the address poe.ninja's own profile page uses. The last part
+ * is poe.ninja's data version; 0 ("not known") always returns the newest data, as on poe.ninja's page.
+ */
+const PROFILE_MODEL = 'https://poe.ninja/api/protected/characters/poe2/profile/characters';
+
 async function fetchProfileModel(c: NinjaCharacter, userAgent: string, fetchImpl: FetchLike): Promise<Record<string, unknown>> {
-  const model = JSON.parse(await get(fetchImpl, `${BASE}/api/profile/characters/${profilePath(c)}/model/60`, userAgent)) as { charModel?: Record<string, unknown> };
+  const model = JSON.parse(await get(fetchImpl, `${PROFILE_MODEL}/${profilePath(c)}/model/0`, userAgent)) as { charModel?: Record<string, unknown> };
   return model.charModel ?? {};
 }
 

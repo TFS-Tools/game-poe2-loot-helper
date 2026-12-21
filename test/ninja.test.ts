@@ -81,7 +81,7 @@ describe('fetchNinjaBuild', () => {
     });
     expect(urls).toEqual([
       'https://poe.ninja/poe2/pob/raw/profile/code/A-1/forbiddenrites/My%20Char',
-      'https://poe.ninja/poe2/api/profile/characters/A-1/forbiddenrites/My%20Char/model/60',
+      'https://poe.ninja/api/protected/characters/poe2/profile/characters/A-1/forbiddenrites/My%20Char/model/0',
     ]);
   });
 
@@ -119,6 +119,6 @@ describe('item pictures', () => {
     };
     const icons = await fetchNinjaIcons({ league: 'forbiddenrites', account: 'A-1', character: 'B' }, 't', f);
     expect(icons.map((i) => i.name)).toEqual(['Cap']);
-    expect(urls).toEqual(['https://poe.ninja/poe2/api/profile/characters/A-1/forbiddenrites/B/model/60']);
+    expect(urls).toEqual(['https://poe.ninja/api/protected/characters/poe2/profile/characters/A-1/forbiddenrites/B/model/0']);
   });
 });
