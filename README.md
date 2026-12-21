@@ -191,7 +191,8 @@ The character page is laid out like a character profile on poe.ninja:
 
 **Game rules:** one hotkey press sends exactly one copy command (Ctrl+Alt+C) to the game and reads the clipboard
 once; the previous clipboard content is restored. No memory reading, no automation. The item and gem pictures are
-read from the installed game's files (read-only; nothing is changed, copied or shipped with the app). Otherwise
+read from the installed game's files (read-only; nothing is changed or shipped with the app, and the pictures are kept only in memory
+until you close the app). Otherwise
 the clipboard is only read when you click *Paste build code*. PoB's OAuth client id is
 never used and no GGG API is called; the only connections to GGG are the trade searches you start on the *Upgrades*
 page and the pictures of the items found (web.poecdn.com).
@@ -224,7 +225,7 @@ npx electron scripts/run-hidden.cjs scripts/upgrades-ui.cjs <output folder>  # u
 ```
 
 `npm run dist` builds the installer and the portable exe into `release/` (Path of Building is bundled from the
-submodule, without the passive tree pictures the engine does not need). Releases are built by GitHub Actions when a
+submodule, without the pictures and window libraries the engine does not need). Releases are built by GitHub Actions when a
 tag `v<version>` is pushed and published by hand; `scripts/readme-images.cjs` makes the README screenshots from the
 demo build.
 
@@ -280,5 +281,5 @@ Settings and the last build are stored in `%APPDATA%\PoE2 Build Companion\compan
 MIT for this project's code. Path of Building is MIT-licensed (see `vendor/PathOfBuilding-PoE2/LICENSE.md`).
 The app also ships [`ooz-wasm`](https://github.com/SnosMe/ooz-wasm) (GPL-3.0-or-later) as a separate, unchanged
 package; only the picture reader uses it (license text: `resources/licenses/ooz-wasm.txt`). The bundle reader is from
-[`pathofexile-dat`](https://github.com/SnosMe/poe-dat-viewer) (MIT).
+[`pathofexile-dat`](https://github.com/SnosMe/poe-dat-viewer) (MIT, `resources/licenses/pathofexile-dat.txt`).
 Game data contained in PoB belongs to Grinding Gear Games.

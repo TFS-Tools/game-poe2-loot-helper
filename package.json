@@ -49,6 +49,10 @@
       "!dist/**/*.map",
       "package.json"
     ],
+    "electronLanguages": [
+      "en-US"
+    ],
+    "afterPack": "scripts/after-pack.cjs",
     "asarUnpack": [
       "node_modules/koffi/**",
       "dist/bridge.lua"
@@ -59,11 +63,15 @@
         "to": "pob",
         "filter": [
           "src/**/*",
-          "runtime/**/*",
+          "runtime/lua/**/*",
+          "runtime/lua51.dll",
+          "runtime/lua-utf8.dll",
           "LICENSE.md",
-          "!src/TreeData/**/*.png",
-          "!src/TreeData/**/*.jpg",
-          "!src/TreeData/**/*.zst",
+          "!src/Assets/**",
+          "!src/Export/**",
+          "!**/*.png",
+          "!**/*.jpg",
+          "!**/*.zst",
           "!**/.git*",
           "!**/*.md"
         ]
@@ -75,6 +83,10 @@
       {
         "from": "node_modules/ooz-wasm/LICENSE",
         "to": "licenses/ooz-wasm.txt"
+      },
+      {
+        "from": "build/licenses/pathofexile-dat.txt",
+        "to": "licenses/pathofexile-dat.txt"
       }
     ],
     "win": {
