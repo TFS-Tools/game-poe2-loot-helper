@@ -13,17 +13,18 @@ for an item you just found: *is it better than what I wear, and does it fit my b
 
 ## Download
 
-From the [latest release](https://github.com/Manu-Zaser/poe2-build-companion/releases/latest), pick one:
+Two versions, same program:
 
 | File | |
 |---|---|
-| **`PoE2-Build-Companion-Setup-<version>.exe`** (recommended) | Installs for your Windows user (no admin rights) and **updates itself**: it checks for a new version at start and every 6 hours (or with "Check for updates" at the bottom of the sidebar), asks before downloading it, and installs it when you close the app – or right away with "Restart now". |
-| `PoE2-Build-Companion-<version>.exe` | Portable, no installation. Cannot replace itself – the app tells you when a new version is available and opens the download page. |
+| **`PoE2-Build-Companion-<version>.exe`** | Portable: one file with everything inside. It unpacks nothing. |
+| `PoE2-Build-Companion-<version>.zip` | A folder with normal files: the exe, Path of Building (`pob`) and the licences. |
 
 - Path of Building PoE2 is included – nothing else to install.
-- Settings and your build are stored in `%APPDATA%\PoE2 Build Companion` on your computer only.
-- The exe files are not signed: on first launch Windows shows "Windows protected your PC" → "More info" → "Run anyway".
-- Update checks only ask github.com for the latest release – no data is sent. Nothing is downloaded without your OK.
+- Your settings, your build and the look are in `%APPDATA%\PoE2 Build Companion`, on your computer only.
+- The exe is not signed: on first launch Windows shows "Windows protected your PC" → "More info" → "Run anyway".
+- The app asks github.com for the latest version at start and every 6 hours. It tells you about a new version and
+  opens the download page; it never replaces itself.
 - Play PoE2 in windowed or windowed fullscreen mode, so the overlay can show on top.
 
 ## How to use
@@ -33,7 +34,7 @@ The app has a **How to use** page with the steps; in short:
 1. **Load your character** (*Build source*): import it in Path of Building 2 and save – the app reloads it on every
    save. Or link your public poe.ninja profile, or paste a PoB code.
 2. **See where your build stands** (*Character*).
-3. **Check items you find**: hover over an item in game and press **F4** – better, worse or a trade-off, with
+3. **Check items you find**: hover over an item in game and press **Alt+D** – better, worse or a trade-off, with
    warnings first.
 4. **Find upgrades** within a budget (*Upgrades*).
 5. Optional: **follow a guide** (*Target build*) and **ask an AI assistant** (*AI connection*).
@@ -50,14 +51,30 @@ The app has a **How to use** page with the steps; in short:
   <img src="docs/images/how-to-use.png" width="520" alt="How to use page with six steps">
 </p>
 
-The screenshots use a demo build from the tests; the upgrade listings in them are made up.
+The screenshots use a demo build from the tests.
 
 ## Pages
 
 The sidebar puts the everyday pages first – **Character**, **Item check**, **Upgrades**, **Target build** – then the
-setup (**Build source**, **AI connection**) and **How to use**, a step-by-step guide from loading the character to
-the next upgrade. While Path of Building starts, the character page says so instead of staying empty; the build source
+setup (**Build source**, **AI connection**, **Look**) and **How to use**, a step-by-step guide from loading the
+character to the next upgrade. While Path of Building starts, the character page says so instead of staying empty; the build source
 in use is marked.
+
+## Basic and advanced damage
+
+The app shows two numbers for a skill, separately:
+
+- **Basic damage:** the hits of one projectile. No ailments, no charges, no Rage.
+- **Advanced damage:** maximum charges and Rage. Hits, ignite, poison, bleeding and all other damage together. The
+  tooltip shows each part.
+
+Both use the rest of the configuration in your build. The item check and the AI connection use both numbers too.
+
+## Look
+
+Four colour sets, or choose each colour yourself; text size, overlay size, transparency, round corners and font. The
+page writes `theme.json` in the data folder. You can also edit this file by hand; values that are missing keep their
+default.
 
 ## Upgrades
 
@@ -101,16 +118,15 @@ that speaks MCP) can read the build and let Path of Building calculate items. **
 *AI connection* ("Allow AI assistants to read my build"); while it is off, every call answers that it is off.
 
 The page shows the entry to add to the AI program (`mcpServers` JSON and a `claude mcp add …` line) with Copy buttons.
-The AI program starts the server itself: this app's exe in Node mode (`ELECTRON_RUN_AS_NODE=1`) with `dist/mcp.js` –
-the app does not need to be open. Local only (stdio, no network port), no login; nothing is sent to the game or the
+The AI program starts the server itself: this app's exe with `--mcp`. The app does not need to be open. Local only (stdio, no network port), no login; nothing is sent to the game or the
 trade site. An assistant can change only things in the app – the target build, items equipped there, the saved PoB
 build in use; a running app takes such changes over right away.
 
 | Tool | Returns |
 |---|---|
 | `get_character` | Class, ascendancy, level, main skill, equipped items with mods, jewels, skill gems, keystones |
-| `get_stats` | Life, ES, mana, spirit, evasion, resistances, maximum hits, EHP, attributes, DPS of the strongest skills |
-| `evaluate_item` | For an item text: DPS and EHP change in % per slot it fits, and the changed stats |
+| `get_stats` | Life, ES, mana, spirit, evasion, resistances, maximum hits, EHP, attributes, basic and advanced damage of the strongest skills |
+| `evaluate_item` | For an item text: basic damage, advanced damage and EHP change per slot it fits, and the changed stats |
 | `get_target` | The target build and, per slot, which of its stats the worn item has and which are missing |
 | `set_target_build` | Sets the target build from a PoB code or a link (pobb.in, pastebin, poe.ninja, a page with a PoB code) |
 | `get_skill_details` | All of PoB's numbers for one skill (hit, crit, speed, projectiles, area) and its supports |
@@ -143,14 +159,14 @@ resistances …; a unique: that unique).
 
 ## Item check
 
-Hover over an item in game and press the hotkey (default **F4**, changeable on the *Item check* page). The
+Hover over an item in game and press the hotkey (default **Alt+D**, changeable on the *Item check* page). The
 overlay answers within a fraction of a second:
 
-- **Verdict:** better for your build, worse, a trade-off or about the same – from the change in DPS of your main skill
-  and your effective health pool, calculated by Path of Building with the item in the slot.
+- **Verdict:** better for your build, worse, a trade-off or about the same – from the change in basic damage and
+  advanced damage of your main skill and in your effective health pool, calculated by Path of Building with the item in the slot.
 - **Hard warnings first:** a resistance falls (further) below the cap, an attribute requirement is no longer met,
   spirit no longer covers your reservations. Any of these makes the verdict *Careful*.
-- **Changes:** DPS, effective HP, life, energy shield, mana, resistances, max physical hit, evasion, armour,
+- **Changes:** life, energy shield, mana, resistances, max physical hit, evasion, armour,
   deflection, free spirit and attributes. Rings are checked in both slots (best first), weapons in the weapon set
   your build uses.
 - **Each modifier:** what every modifier of the item gives you (▲ +230 Life, ▼ −420 DPS), below that what you lose with
@@ -178,19 +194,21 @@ The character page is laid out like a character profile on poe.ninja:
   modifiers like the in-game tooltip.
 - **Stats column:** character (attributes, movement speed, rarity, charges), defensive (life, ES, mana, spirit,
   armour, evasion, deflection, resistances, effective HP, max hit per damage type), recovery (regen, leech,
-  ES recharge) and main skills (DPS, attack rate, crit, hit chance, projectiles, radius). Warnings for resistances
+  ES recharge) and skills (basic and advanced damage, attack rate, crit, hit chance). Warnings for resistances
   below the cap, unmet attribute requirements and over-reserved spirit.
 - **Skills** with their gems (icon from the installed game, level, quality, supports), main skill highlighted.
 - **Ascendancy & keystones** with their effects and point counts.
-- **DPS per skill** is calculated as if each skill were the main skill (the number PoB shows when you select it).
+- **Damage per skill** is calculated as if each skill were the main skill.
 - **Build source:**
   - **Path of Building 2 file** (always up to date): import your character in PoB 2 (*Items and Skills*, *Passive
     Tree and Jewels*) and save with Ctrl+S. Choose the build once on the *Build source* page – the app watches the
     file and reloads it on every save. PoB keeps its own API access; the app only reads the saved file on this
     computer. The build folder is found automatically (`Documents\Path of Building (PoE2)\Builds` or the folder set
     in PoB's options).
-  - **poe.ninja:** paste your character link (profile or builds page) once, then *Refresh* loads the latest state with one
-    click. Requires a public profile; the state is as fresh as poe.ninja's last check, which is shown.
+  - **poe.ninja:** paste your character link (profile or builds page) once, then click *Refresh*. The app looks when
+    poe.ninja last read your character. If that is more than 5 minutes ago, it opens your page in the browser: click
+    "Refresh character" there (poe.ninja shows this button only to you, logged in), and the new state loads in the app
+    by itself. You can also load without a refresh. Requires a public profile. The app never sees your login.
   - **Path of Building code:** *Paste build code* reads the clipboard once, on click – works with private profiles.
 - Shows how old the loaded state is and suggests refreshing after three days.
 
@@ -200,91 +218,46 @@ read from the installed game's files (read-only; nothing is changed or shipped w
 until you close the app). Otherwise
 the clipboard is only read when you click *Paste build code*. PoB's OAuth client id is
 never used and no GGG API is called; the only connections to GGG are the trade searches you start on the *Upgrades*
-page and the pictures of the items found (web.poecdn.com).
+page.
 
-## Running from source
+## Build from source
 
-Hotkey handling, the one-keystroke item copy, the Win32 helpers and logging come from the shared
-[`@poe2/core`](https://github.com/Manu-Zaser/poe2-core) package (also used by PoE2 Price Check). Clone it **next to**
-this repository – the tool references it as `../core`:
+Needs [Rust](https://rustup.rs) and the Visual Studio C++ build tools.
 
-```bash
-git clone https://github.com/Manu-Zaser/poe2-core.git core
-git clone https://github.com/Manu-Zaser/poe2-build-companion.git build-check
-cd build-check
+```powershell
 git submodule update --init --depth 1
-npm install
-npm start
+powershell -ExecutionPolicy Bypass -File scripts\dist.ps1
 ```
 
-Other scripts: `npm test` (vitest), `npm run typecheck`, `npm run engine-check` (engine without window: load a
-build code, print stats, compare items). Invisible UI test (hidden window, own profile, fixture clipboard):
+This makes the portable exe and the folder version in `release`. For development, in `native`:
 
-```bash
-npm run build
-npx electron scripts/run-hidden.cjs scripts/ui-check.cjs <output folder>     # character page
-npx electron scripts/run-hidden.cjs scripts/check-ui.cjs <output folder>     # item check and overlay
-npx electron scripts/run-hidden.cjs scripts/target-ui.cjs <output folder>    # target build and fit checklist
-npx electron scripts/run-hidden.cjs scripts/file-ui.cjs <output folder>      # PoB file source (own test folder)
-npx electron scripts/run-hidden.cjs scripts/upgrades-ui.cjs <output folder>  # upgrades page (offline; UP_LIVE=1 searches the trade site)
+```powershell
+cargo run -p companion
+cargo test --workspace
+cargo test -p companion live -- --ignored   # one real search on the trade site
 ```
 
-`npm run dist` builds the installer and the portable exe into `release/` (Path of Building is bundled from the
-submodule, without the pictures and window libraries the engine does not need). Releases are built by GitHub Actions when a
-tag `v<version>` is pushed and published by hand; `scripts/readme-images.cjs` makes the README screenshots from the
-demo build.
+If LuaJIT does not build, remove the environment variable `NoDefaultCurrentDirectoryInExePath` first
+(`scripts\dist.ps1` does this itself). After a change to the dependencies run `python scripts\licenses.py`.
 
-The tests never register the global hotkey and never send keys; the item check is called with fixture texts.
+The tests never register the hotkey, never send keys and never touch your own data. With `COMPANION_SHOTS=<folder>`
+the page test also saves a picture of each page.
 
 ## Layout
 
 ```
 vendor/PathOfBuilding-PoE2   PoB PoE2, unchanged (git submodule)
-src/engine/host.ts           Engine process: loads PoB's own LuaJIT (runtime/lua51.dll) via koffi; JSON lines on
-                             stdin/stdout. Started by the app as Electron in Node mode – no extra runtime.
-src/engine/bridge.lua        Lua side: boots PoB headless; commands "load", "overview", "compare", "equip",
-                             "upgradeQuery" (PoB's mod weights for a slot), "evaluate" (many items in one slot)
-src/main/                    Electron main process: window, storage, engine client, poe.ninja refresh, PoB build
-                             files (pobfile.ts: find, list, read, watch), hotkey, overlay window
-src/main/upgradesearch.ts    Upgrade search flow (PoB weights → trade search → fetch → PoB → ranking)
-src/main/gamepictures.ts     Item and gem pictures: finds the game (gamedir.ts), starts the reader, keeps the pictures in memory
-src/icons/                   Reader process for the pictures: game bundles → item and gem tables → picture → PNG
-src/shared/                  Build code decoding, poe.ninja lookup, verdict and warnings, target build and fit
-                             (targets.ts), trade listing → PoB item text (tradeitem.ts), upgrade search query and
-                             ranking (upgrades.ts), types
-src/renderer/                Character, build source and item check pages; overlay
-src/mcp/                     Optional MCP server for AI assistants: protocol.ts (JSON-RPC over stdio, no
-                             dependency), tools.ts (what the AI sees), server.ts (build loading, engine)
-../core (@poe2/core)         Shared with Price Check: hotkey helpers, one copy keystroke (Ctrl+Alt+C) and window
-                             focus, reading the item text, log file, trade client, poe.ninja exchange rates
+native/base                  Data types, web requests, build codes
+native/engine                Path of Building in LuaJIT on its own thread (bridge.lua), PoB build files, storage
+native/logic                 Verdict, effects, target build, poe.ninja, trade search, upgrade search
+native/pictures              Item and gem pictures from the installed game
+native/mcp                   AI connection
+native/app                   Window, overlay, hotkey, look
+src, test, build.mjs …       The older Electron version (0.1.0)
 ```
-
-Settings and the last build are stored in `%APPDATA%\PoE2 Build Companion\companion.json`; the log file
-`companion.log` is in the same folder.
-
-## Phase 0 results (November 2026, PoB PoE2 v0.23.1)
-
-| Question | Result |
-| --- | --- |
-| Does PoB PoE2 run headless on Windows? | Yes. No separate `luajit.exe` needed: PoB ships LuaJIT as a 64-bit `lua51.dll`, loaded via koffi (same FFI library as Price Check). Only two shims: `arg = {}` and keeping HeadlessWrapper from reading stdin on startup errors. |
-| Do the numbers match PoB? | Yes, **exactly**. All 30 checked values (Life, ES, Mana, Spirit, Evasion, Armour, resistances incl. overcap, max hit per type, EHP, Combined/Total DPS, attributes and requirements) are identical to the `PlayerStat` values poe.ninja's PoB stored in the code. |
-| Item swap and recalculation | Uses PoB's own tooltip comparison (`calcsTab:GetMiscCalculator()` with `repSlotName`/`repItem`), so the build is never modified. An equipped item checked against itself gives zero difference in every slot tested. Rings are checked in both slots, weapons only in the active weapon set. Item text copied in game (incl. advanced copy with tiers) parses directly. |
-| Speed | PoB startup **~2.4 s** (once per app start), build load **~0.8 s** (once per build code), item check **10–40 ms**. Target of < 1 s per item check is easily met. |
-
-### Findings for the next phases
-
-- **Build code decoding** (`-`/`_` → base64 → zlib → XML) happens in Node; PoB's headless `Inflate` stub returns an
-  empty string, so it must not be used for that.
-- **FullDPS** is 0 unless skills are flagged for it in the build; use `CombinedDPS` of the main skill as default.
-- The build's **active weapon set** matters (`mainEnv.weaponSet`); the test build fights from weapon set 2, so a bow
-  is compared against `Weapon 1 Swap`. The overlay must say which set/slot it compared against.
-- PoB prints "missing node …" warnings for the passive tree when headless; harmless for calculations.
-- PoB's own stdout output must stay off the JSON channel; `bridge.lua` redirects `print` to stderr.
 
 ## License
 
-MIT for this project's code. Path of Building is MIT-licensed (see `vendor/PathOfBuilding-PoE2/LICENSE.md`).
-The app also ships [`ooz-wasm`](https://github.com/SnosMe/ooz-wasm) (GPL-3.0-or-later) as a separate, unchanged
-package; only the picture reader uses it (license text: `resources/licenses/ooz-wasm.txt`). The bundle reader is from
-[`pathofexile-dat`](https://github.com/SnosMe/poe-dat-viewer) (MIT, `resources/licenses/pathofexile-dat.txt`).
+MIT for this project's code. Path of Building is MIT-licensed. The licences of all parts are in
+[`native/app/licenses.txt`](native/app/licenses.txt), and in the app under *Licences*.
 Game data contained in PoB belongs to Grinding Gear Games.

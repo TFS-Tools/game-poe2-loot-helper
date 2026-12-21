@@ -1,0 +1,20 @@
+# Changelog
+
+## 0.2.0
+
+The app is written again in Rust. It has the same functions, but no Electron.
+
+**New**
+- Basic and advanced damage, shown separately on the character page, in the item check and in the AI connection.
+- Page *Look*: colours, text size, transparency, round corners and font. Also as a file, `theme.json`.
+- *Refresh* for poe.ninja makes sure that poe.ninja has read the character again before the build loads.
+- Portable exe that unpacks nothing, and a folder version with normal files.
+
+**Changed**
+- The default hotkey is Alt+D. A hotkey that you set before stays.
+- The app only tells about a new version. There is no installer, and the app does not replace itself.
+- Pictures of items for sale come from the installed game, not from the web.
+
+## 0.1.0
+
+- Electron version.

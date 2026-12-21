@@ -61,10 +61,18 @@ impl Engine {
             };
             log(&format!("engine ready in {} ms", started.elapsed().as_millis()));
             set(State::Ready);
+            let mut kept = 0;
             for job in inbox {
                 let t = Instant::now();
                 let res = pob.call(&job.request);
                 let _ = job.reply.send((res, t.elapsed().as_millis() as u64));
+                // Lua cleans up late: do it now, while the user looks at the answer.
+                if pob.lua.used_memory() > kept + (100 << 20) {
+                    let (t, before) = (Instant::now(), pob.lua.used_memory());
+                    let _ = pob.lua.gc_collect();
+                    kept = pob.lua.used_memory();
+                    log(&format!("memory: {} MB of {} MB kept, {} ms", kept >> 20, before >> 20, t.elapsed().as_millis()));
+                }
             }
         });
         if let Err(e) = spawned {
@@ -152,7 +160,7 @@ impl Engine {
 struct Pob {
     bridge: mlua::Function,
     /// Keeps the Lua state alive.
-    _lua: mlua::Lua,
+    lua: mlua::Lua,
     files: std::rc::Rc<files::Files>,
 }
 
@@ -170,7 +178,7 @@ impl Pob {
         };
         let bridge = start().map_err(|e| e.to_string())?;
         files.release();
-        Ok(Pob { bridge, _lua: lua, files })
+        Ok(Pob { bridge, lua, files })
     }
 
     fn call(&self, request: &str) -> Result<String, String> {

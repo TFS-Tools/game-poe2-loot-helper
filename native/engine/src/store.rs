@@ -176,7 +176,8 @@ impl Stored {
 pub fn write_file(file: &std::path::Path, text: &str) -> Result<(), String> {
     let write = || {
         fs::create_dir_all(file.parent().unwrap_or(file))?;
-        let tmp = file.with_extension("tmp");
+        // The app and the AI connection may save at the same time.
+        let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
         fs::write(&tmp, text)?;
         fs::rename(&tmp, file)
     };

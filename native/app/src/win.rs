@@ -1,0 +1,258 @@
+//! The few Windows functions the app needs.
+//!
+//! Game rules: one press of the hotkey sends exactly ONE copy command (Ctrl+Alt+C) to the game. No game
+//! memory is read, nothing is injected, nothing runs by itself.
+use std::{ptr::null_mut, thread::sleep, time::Duration};
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HGLOBAL, HWND, POINT, RECT},
+    Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+    System::{
+        DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData},
+        Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE},
+        Ole::CF_UNICODETEXT,
+        Threading::CreateMutexW,
+    },
+    UI::{
+        HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+        Input::KeyboardAndMouse::{
+            GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL, VK_MENU,
+        },
+        Shell::{ShellExecuteW, SHGetKnownFolderPath, FOLDERID_Documents},
+        WindowsAndMessaging::{FindWindowW, GetCursorPos, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, MessageBoxW, SetForegroundWindow, ShowWindow, IsIconic, MB_ICONERROR, SW_RESTORE, SW_SHOWNORMAL},
+    },
+};
+
+pub const GAME_TITLE: &str = "Path of Exile 2";
+
+pub fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+// ---------- Clipboard ----------
+
+/// Another program can hold the clipboard for a moment.
+fn with_clipboard<T>(f: impl FnOnce() -> T) -> Option<T> {
+    for _ in 0..20 {
+        if unsafe { OpenClipboard(null_mut()) } != 0 {
+            let res = f();
+            unsafe { CloseClipboard() };
+            return Some(res);
+        }
+        sleep(Duration::from_millis(5));
+    }
+    None
+}
+
+pub fn clipboard_text() -> String {
+    with_clipboard(|| unsafe {
+        let handle = GetClipboardData(CF_UNICODETEXT as u32) as HGLOBAL;
+        let data = if handle.is_null() { null_mut() } else { GlobalLock(handle) as *const u16 as *mut u16 };
+        if data.is_null() {
+            return String::new();
+        }
+        let all = std::slice::from_raw_parts(data, GlobalSize(handle) / 2);
+        let text = String::from_utf16_lossy(all.split(|c| *c == 0).next().unwrap_or(&[]));
+        GlobalUnlock(handle);
+        text
+    })
+    .unwrap_or_default()
+}
+
+pub fn set_clipboard_text(text: &str) -> bool {
+    let data = wide(text);
+    with_clipboard(|| unsafe {
+        EmptyClipboard();
+        let handle = GlobalAlloc(GMEM_MOVEABLE, data.len() * 2);
+        let target = if handle.is_null() { null_mut() } else { GlobalLock(handle) as *mut u16 };
+        if target.is_null() {
+            return false;
+        }
+        std::ptr::copy_nonoverlapping(data.as_ptr(), target, data.len());
+        GlobalUnlock(handle);
+        !SetClipboardData(CF_UNICODETEXT as u32, handle).is_null()
+    })
+    .unwrap_or(false)
+}
+
+// ---------- Item text from the game ----------
+
+fn is_down(key: u16) -> bool {
+    unsafe { GetAsyncKeyState(key as i32) < 0 }
+}
+
+/// One Ctrl+Alt+C: the game copies the item under the mouse, with the details of each modifier.
+fn send_copy() {
+    let (ctrl, alt) = (is_down(VK_CONTROL), is_down(VK_MENU));
+    let mut keys: Vec<(u16, bool)> = Vec::new();
+    if !ctrl {
+        keys.push((VK_CONTROL, false));
+    }
+    if !alt {
+        keys.push((VK_MENU, false));
+    }
+    keys.extend([(b'C' as u16, false), (b'C' as u16, true)]);
+    if !alt {
+        keys.push((VK_MENU, true));
+    }
+    if !ctrl {
+        keys.push((VK_CONTROL, true));
+    }
+    for (key, up) in keys {
+        let ki = KEYBDINPUT { wVk: key, wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dwExtraInfo: 0 };
+        let input = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } };
+        unsafe { SendInput(1, &input, size_of::<INPUT>() as i32) };
+    }
+}
+
+pub fn foreground_title() -> String {
+    let mut buf = [0u16; 512];
+    let n = unsafe { GetWindowTextW(GetForegroundWindow(), buf.as_mut_ptr(), buf.len() as i32) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+pub fn game_in_front() -> bool {
+    foreground_title() == GAME_TITLE
+}
+
+fn own_window_in_front() -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut pid) };
+    pid == std::process::id()
+}
+
+/// Changes to the game's window; no input to the game.
+pub fn focus_game() -> bool {
+    unsafe {
+        let w = FindWindowW(null_mut(), wide(GAME_TITLE).as_ptr());
+        !w.is_null() && SetForegroundWindow(w) != 0
+    }
+}
+
+/// Game in front: sends ONE copy command, waits for the text and restores the previous clipboard.
+/// Otherwise (an item copied by hand): reads the clipboard as it is.
+pub fn read_item_text(log: &dyn Fn(&str)) -> String {
+    // Tests check the item in this file: no key goes to a game, and the clipboard stays as it is.
+    if let Some(file) = std::env::var_os("COMPANION_TEST_ITEM") {
+        return std::fs::read_to_string(file).unwrap_or_default();
+    }
+    let mut in_game = game_in_front();
+    if !in_game && (own_window_in_front() || unsafe { GetForegroundWindow() }.is_null()) && focus_game() {
+        for _ in 0..15 {
+            sleep(Duration::from_millis(20));
+            in_game = game_in_front();
+            if in_game {
+                break;
+            }
+        }
+    }
+    if !in_game {
+        log("hotkey without the game in front: the clipboard is read as it is");
+        return clipboard_text();
+    }
+    let previous = clipboard_text();
+    set_clipboard_text("");
+    send_copy();
+    let mut text = String::new();
+    // The game answers after a few milliseconds.
+    for _ in 0..50 {
+        sleep(Duration::from_millis(10));
+        text = clipboard_text();
+        if !text.is_empty() {
+            break;
+        }
+    }
+    set_clipboard_text(&previous);
+    text
+}
+
+// ---------- Screen ----------
+
+pub fn cursor() -> (f32, f32) {
+    let mut p = POINT { x: 0, y: 0 };
+    unsafe { GetCursorPos(&mut p) };
+    (p.x as f32, p.y as f32)
+}
+
+/// The usable area (left, top, width, height) of the screen at this point, in pixels, and its scale (1.0 = 100 %).
+pub fn screen_at(x: f32, y: f32) -> ([f32; 4], f32) {
+    unsafe {
+        let monitor = MonitorFromPoint(POINT { x: x as i32, y: y as i32 }, MONITOR_DEFAULTTONEAREST);
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        GetMonitorInfoW(monitor, &mut info);
+        let (mut dpi, mut dpi_y) = (96, 96);
+        GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
+        let RECT { left, top, right, bottom } = info.rcWork;
+        ([left as f32, top as f32, (right - left) as f32, (bottom - top) as f32], dpi as f32 / 96.0)
+    }
+}
+
+// ---------- Programs and folders ----------
+
+/// Opens a web address or a folder with the program Windows uses for it.
+pub fn open(target: &str) {
+    let folder = std::path::Path::new(target).is_dir();
+    // Never start a program: only https addresses and existing folders.
+    if !(target.starts_with("https://") || folder) || std::env::var_os("COMPANION_TEST").is_some() {
+        return;
+    }
+    unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(target).as_ptr(), null_mut(), null_mut(), SW_SHOWNORMAL) };
+}
+
+pub fn documents() -> std::path::PathBuf {
+    unsafe {
+        let mut path = null_mut();
+        if SHGetKnownFolderPath(&FOLDERID_Documents, 0, null_mut(), &mut path) != 0 {
+            return std::path::PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join("Documents");
+        }
+        let len = (0..).take_while(|i| *path.add(*i) != 0).count();
+        let text = String::from_utf16_lossy(std::slice::from_raw_parts(path, len));
+        windows_sys::Win32::System::Com::CoTaskMemFree(path as _);
+        text.into()
+    }
+}
+
+pub fn error_box(text: &str) {
+    unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide("PoE2 Build Companion").as_ptr(), MB_ICONERROR) };
+}
+
+/// False if the app already runs; then its window comes to the front.
+pub fn first_instance(title: &str) -> bool {
+    unsafe {
+        let handle = CreateMutexW(null_mut(), 1, wide("PoE2BuildCompanionRunning").as_ptr());
+        if GetLastError() != ERROR_ALREADY_EXISTS {
+            return true; // kept until the process ends
+        }
+        CloseHandle(handle);
+        show_window(FindWindowW(null_mut(), wide(title).as_ptr()));
+        false
+    }
+}
+
+pub fn show_window(w: HWND) {
+    unsafe {
+        if !w.is_null() {
+            if IsIconic(w) != 0 {
+                ShowWindow(w, SW_RESTORE);
+            }
+            SetForegroundWindow(w);
+        }
+    }
+}
+
+pub fn find_window(title: &str) -> HWND {
+    unsafe { FindWindowW(null_mut(), wide(title).as_ptr()) }
+}
+
+/// The program's icon for the title in the task bar.
+pub fn set_icon(w: HWND) {
+    use windows_sys::Win32::{System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*};
+    unsafe {
+        for (kind, size) in [(ICON_BIG, 32), (ICON_SMALL, 16)] {
+            let icon = LoadImageW(GetModuleHandleW(null_mut()), 1 as _, IMAGE_ICON, size, size, LR_SHARED);
+            if !w.is_null() && !icon.is_null() {
+                SendMessageW(w, WM_SETICON, kind as usize, icon as isize);
+            }
+        }
+    }
+}

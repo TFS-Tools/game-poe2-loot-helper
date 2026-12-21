@@ -1,0 +1,28 @@
+[workspace]
+members = ["base", "engine", "logic", "pictures", "mcp", "app"]
+resolver = "2"
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+base = { path = "base" }
+engine = { path = "engine" }
+mcp = { path = "mcp" }
+logic = { path = "logic" }
+pictures = { path = "pictures" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case"] }
+
+# Dependencies stay fast in tests.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
