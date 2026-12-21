@@ -148,11 +148,17 @@ struct Ends {
     right: Shifted,
     width: f32,
     height: f32,
+    /// So much of the upper part is not in the patterns.
+    cut: u32,
 }
 
+/// At the upper edge of the screen, the game puts the first pixels of the title bar above it.
+const CUT: u32 = 20;
+
 impl Ends {
-    fn new(h: &Head) -> Self {
-        Ends { left: Shifted::new(&h.left), right: Shifted::new(&h.right), width: h.right.width as f32, height: h.left.height as f32 }
+    fn new(h: &Head, cut: u32) -> Self {
+        let lower = |p: &Picture| Shifted::new(&Picture { width: p.width, height: p.height - cut, rgba: p.rgba[(cut * p.width * 4) as usize..].to_vec() });
+        Ends { left: lower(&h.left), right: lower(&h.right), width: h.right.width as f32, height: h.left.height as f32, cut }
     }
 }
 
@@ -165,7 +171,7 @@ impl Finder {
     pub fn new(look: &Look) -> Self {
         let ends = [Rarity::Normal, Rarity::Magic, Rarity::Rare, Rarity::Unique].into_iter().flat_map(|r| {
             let f = look.frame(r);
-            [(r, Ends::new(&f.double)), (r, Ends::new(&f.single))]
+            [&f.double, &f.single].into_iter().flat_map(move |h| [0, CUT].map(|cut| (r, Ends::new(h, cut))))
         });
         Finder { ends: ends.collect(), font: FontVec::try_from_vec(look.font.clone()).ok() }
     }
@@ -189,6 +195,10 @@ impl Finder {
             }
         }
         let mut found = best?;
+        if !found.sure() {
+            // The best places of the lines are only by chance.
+            found.rows.fill(None);
+        }
         let last = found.rows.iter().flatten().fold(found.head + ROW, |a, b| a.max(*b));
         found.bottom = lower_edge(s, &found, last + ROW * 0.5).unwrap_or(last + ROW * 0.8);
         Some(found)
@@ -235,13 +245,19 @@ const RIGHT_SURE: f32 = 0.5;
 const TITLE_SURE: f32 = 1.5;
 const TEXT_SURE: f32 = 0.5;
 
-/// Possible title bars: the left end, and at the same height the right end, on both sides of the mouse.
+/// If there is no room above or below the item, the game puts the card beside it: so far from the mouse at most, in
+/// small pixels. The widest items have two cells.
+const BESIDE: usize = 80;
+
+/// Possible title bars: the left end, and at the same height the right end, around the mouse or beside it.
 fn titles(s: &Small, e: &Ends, mouse: (f32, f32)) -> Vec<Found> {
     let mouse = mouse.0.clamp(0.0, s.width as f32) as usize;
     let mut lefts: Vec<(f32, usize, usize)> = Vec::new();
     let look = e.left.middle();
-    for y in 0..s.height.saturating_sub(look.h) {
-        for x in mouse.saturating_sub(HEIGHT)..=mouse {
+    // Without its upper part, a title bar can only be at the edge.
+    let lowest = if e.cut > 0 { CUT as usize / STEPS + 2 } else { s.height };
+    for y in 0..s.height.saturating_sub(look.h).min(lowest) {
+        for x in mouse.saturating_sub(HEIGHT)..=mouse + BESIDE {
             let l = likeness(s, look, x, y);
             if l > PERHAPS {
                 lefts.push((l, x, y));
@@ -266,12 +282,15 @@ fn titles(s: &Small, e: &Ends, mouse: (f32, f32)) -> Vec<Found> {
         let (dy, y) = (top % STEPS, top / STEPS + 1);
         let row = &e.right.0[dy * STEPS..][..STEPS];
         let look = &row[STEPS / 2];
-        let from = (left / STEPS + look.w).max(mouse.saturating_sub(look.w));
+        let from = (left / STEPS + look.w).max(mouse.saturating_sub(look.w + BESIDE));
         let mut rights: Vec<(f32, usize)> = (from..s.width).map(|x| (likeness(s, look, x, y), x)).filter(|r| r.0 > PERHAPS * 0.8).collect();
         rights.sort_by(|a, b| b.0.total_cmp(&a.0));
         let exact = rights.iter().take(6).map(|&(_, x)| e.right.best(s, around(x), y.saturating_sub(1)..=y + 1));
         let (r, right, _) = exact.filter(|r| r.2.abs_diff(top) <= 2).max_by(|a, b| a.0.total_cmp(&b.0)).filter(|r| r.0 > RIGHT_SURE)?;
-        let top = top as f32;
+        let top = top as f32 - e.cut as f32;
+        if e.cut > 0 && top >= 0.0 {
+            return None;
+        }
         Some(Found { left: left as f32, right: right as f32 + e.width, top, head: top + e.height, title: l + r, ..Default::default() })
     };
     apart.iter().filter_map(whole).collect()
@@ -309,6 +328,7 @@ fn text_pattern(font: &FontVec, text: &str) -> Pattern {
 }
 
 const ROW_SURE: f32 = 0.42;
+const OTHER_ORDER_SURE: f32 = 0.5;
 
 struct Placed {
     /// How good the result is.
@@ -319,7 +339,7 @@ struct Placed {
     rows: Vec<Option<f32>>,
 }
 
-/// Finds the lines from top to bottom, in this order.
+/// Finds the lines from top to bottom, in this order as far as possible.
 fn place(s: &Small, card: &Found, font: &FontVec, lines: &[String]) -> Placed {
     let middle = (card.left + card.right) / 2.0 / PIXEL;
     let first = (card.head / PIXEL) as usize;
@@ -362,6 +382,11 @@ fn place(s: &Small, card: &Found, font: &FontVec, lines: &[String]) -> Placed {
     let mut rows = vec![None; lines.len()];
     let mut surest = 0f32;
     let mut y = count;
+    let mut taken = Vec::new();
+    let place_of = |row: &[f32], y: usize| {
+        let exact = y as f32 + between(if y > 0 { row[y - 1] } else { 0.0 }, row[y], row.get(y + 1).copied().unwrap_or(0.0));
+        Some((first as f32 + exact) * PIXEL + ROW / 2.0)
+    };
     for i in (1..=lines.len()).rev() {
         while y > 0 && best[i][y] == best[i][y - 1] {
             y -= 1;
@@ -371,11 +396,21 @@ fn place(s: &Small, card: &Found, font: &FontVec, lines: &[String]) -> Placed {
         }
         let row = &all[i - 1];
         surest = surest.max(row[y - 1]);
-        let exact = (y - 1) as f32 + between(if y > 1 { row[y - 2] } else { 0.0 }, row[y - 1], row.get(y).copied().unwrap_or(0.0));
-        rows[i - 1] = Some((first as f32 + exact) * PIXEL + ROW / 2.0);
+        rows[i - 1] = place_of(row, y - 1);
+        taken.push(y - 1);
         y = (y - 1).saturating_sub(step - 1);
     }
-    Placed { sum: best[lines.len()][count], surest, rows }
+    let mut sum = best[lines.len()][count];
+    // The card can have another order than the copied text: the other lines go to free rows.
+    for (row, place) in all.iter().zip(&mut rows).filter(|r| r.1.is_none()) {
+        let free = (0..count).filter(|y| taken.iter().all(|t| y.abs_diff(*t) >= step));
+        if let Some(y) = free.max_by(|a, b| row[*a].total_cmp(&row[*b])).filter(|y| row[*y] >= OTHER_ORDER_SURE) {
+            *place = place_of(row, y);
+            sum += row[y];
+            taken.push(y);
+        }
+    }
+    Placed { sum, surest, rows }
 }
 
 /// Below its lower edge the screen is not darkened any more.
@@ -435,7 +470,7 @@ mod tests {
             let rgba = (0..96 * 120).flat_map(|i| [light[i / 96 / 4 * 24 + i % 96 / 4]; 4]).collect();
             Picture { width: 96, height: 120, rgba }
         };
-        let ends = Ends::new(&Head { left: random(), middle: random(), right: random() });
+        let ends = Ends::new(&Head { left: random(), middle: random(), right: random() }, 0);
         let font = std::fs::read(std::path::Path::new(&std::env::var("WINDIR").unwrap()).join("Fonts/arial.ttf")).unwrap();
         Finder { ends: vec![(Rarity::Rare, ends)], font: FontVec::try_from_vec(font).ok() }
     }
@@ -460,6 +495,10 @@ mod tests {
                     assert!((row - want * PIXEL - ROW / 2.0).abs() <= 4.0, "{found:?}");
                 }
             }
+            // The card is beside the item.
+            for x in [240.0, 680.0] {
+                assert_eq!(f.find(&s, Rarity::Rare, (x, 300.0), &lines).as_ref(), Some(&found));
+            }
             // No item of this rarity, and no card at the mouse.
             assert_eq!(f.find(&s, Rarity::Magic, (460.0, 300.0), &lines), None);
             assert_eq!(f.find(&s, Rarity::Rare, (900.0, 300.0), &lines), None);
@@ -481,21 +520,24 @@ mod tests {
             Picture { width: 62, height: 73, rgba: light.iter().flat_map(|l| [*l; 4]).collect() }
         };
         let head = Head { left: fine(), middle: fine(), right: fine() };
-        let e = Ends::new(&head);
-        for shift in 0..STEPS * STEPS {
-            let (left, top) = (800 + shift % STEPS, 400 + shift / STEPS);
+        let (e, low) = (Ends::new(&head, 0), Ends::new(&head, CUT));
+        for shift in 0..STEPS * STEPS * 2 {
+            // Also with 9 to 12 pixels above the edge of the screen.
+            let above = if shift < STEPS * STEPS { 0 } else { 9 + shift / STEPS % STEPS };
+            let e = if above > 0 { &low } else { &e };
+            let (left, top) = (800 + shift % STEPS, if above > 0 { 0 } else { 400 + shift / STEPS });
             let mut big = vec![90u8; 1600 * 800];
             for (p, x0) in [(&head.left, left), (&head.right, left + 500)] {
-                for (i, c) in p.rgba.chunks(4).enumerate() {
+                for (i, c) in p.rgba[above * 62 * 4..].chunks(4).enumerate() {
                     big[(top + i / 62) * 1600 + x0 + i % 62] = c[0];
                 }
             }
             let mean = |i: usize| (0..16).map(|n| u32::from(big[(i / 400 * 4 + n / 4) * 1600 + i % 400 * 4 + n % 4])).sum::<u32>() / 16;
             let s = Small { width: 400, height: 200, pixels: (0..400 * 200).map(|i| mean(i) as u8).collect() };
-            let found = titles(&s, &e, (270.0, 0.0));
+            let found = titles(&s, e, (270.0, 0.0));
             let best = found.iter().max_by(|a, b| a.title.total_cmp(&b.title)).unwrap();
             assert!(best.title > 1.9, "{shift}: {best:?}");
-            assert_eq!((best.left, best.top, best.right), (left as f32, top as f32, left as f32 + 562.0), "{shift}");
+            assert_eq!((best.left, best.top, best.right), (left as f32, top as f32 - above as f32, left as f32 + 562.0), "{shift}");
         }
     }
 
@@ -507,6 +549,16 @@ mod tests {
         assert!(found.likely() && !found.sure(), "{found:?}");
         // Without any text to compare, the frame is enough.
         assert!(f.find(&s, Rarity::Rare, (460.0, 300.0), &[]).unwrap().sure());
+    }
+
+    #[test]
+    fn finds_rows_in_another_order_than_in_the_text() {
+        let f = finder();
+        let s = screen(&f, (300, 100, 620, 250), &[(170, LINES[2]), (181, LINES[0]), (192, LINES[3])]);
+        let found = f.find(&s, Rarity::Rare, (460.0, 300.0), &LINES.map(String::from)).unwrap();
+        for (row, want) in found.rows.iter().zip([Some(181.0), None, Some(170.0), Some(192.0)]) {
+            assert_eq!(row.map(|r| ((r - ROW / 2.0) / PIXEL).round()), want, "{found:?}");
+        }
     }
 
     #[test]

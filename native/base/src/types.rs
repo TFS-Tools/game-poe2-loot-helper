@@ -358,6 +358,8 @@ pub struct ModEffect {
     /// What equipping the item changes because of this mod (for a lost mod: what goes missing).
     pub changes: Vec<Change>,
     pub dim: bool,
+    /// What the player can do with it: "+25% Fire res" with a charm in a new charm slot.
+    pub hint: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]

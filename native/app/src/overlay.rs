@@ -392,7 +392,7 @@ impl Overlay {
         if self.fresh && (usable || late) {
             let since = self.search.map_or(0, |s| s.elapsed().as_millis());
             match &found {
-                Some(f) => log(&format!("item card {} after {since} ms: title {:.2} of 2, text {:.2} of 1, {} of {} lines", if usable { "found" } else { "not found" }, f.title, f.text, f.rows.iter().flatten().count(), lines.len())),
+                Some(f) => log(&format!("item card {} after {since} ms: title {:.2} of 2, text {:.2} of 1, {} of {} lines", if usable { "found" } else { "not found" }, f.title, f.text, f.rows.iter().flatten().count(), f.rows.len())),
                 None => log(&format!("item card not found after {since} ms: no title bar at {:.0}, {:.0} of {width} x {height}", mouse.0, mouse.1)),
             }
         }
@@ -477,7 +477,6 @@ impl Overlay {
                 rows: c.rows.iter().map(|y| y.map(|y| (y - area.y) / k)).collect(),
                 row: c.row / k,
                 head: (c.head - area.y) / k,
-                short: c.short,
             }),
             None => {
                 let saved = state.stored.settings.overlay_position.filter(|_| stays).map(|p| (p.x as f32, p.y as f32));
@@ -738,7 +737,9 @@ pub fn render(ctx: &egui::Context, raster: &mut Raster, content: &Content, theme
         }
     }
     let out = output.expect("at least one pass");
-    let all = parts.iter().copied().reduce(egui::Rect::union).unwrap_or(egui::Rect::ZERO);
+    // A card at the upper edge begins above the screen, perhaps on another screen.
+    let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(area.0 / scale, area.1 / scale));
+    let all = parts.iter().copied().reduce(egui::Rect::union).unwrap_or(egui::Rect::ZERO).intersect(screen);
     let (x, y) = ((all.left() * scale).floor(), (all.top() * scale).floor());
     let (width, height) = (((all.right() * scale).ceil() - x).max(1.0) as usize, ((all.bottom() * scale).ceil() - y).max(1.0) as usize);
     let shapes = ctx.tessellate(out.shapes, out.pixels_per_point);

@@ -58,7 +58,7 @@ local STATS = {
 	"EvadeChance", "PhysicalDamageReduction", "EffectiveBlockChance", "Ward",
 	"LifeRegenRecovery", "ManaRegenRecovery", "EnergyShieldRegenRecovery",
 	"LifeLeechGainRate", "ManaLeechGainRate", "EnergyShieldLeechGainRate",
-	"EnergyShieldRecharge", "EnergyShieldRechargeDelay",
+	"EnergyShieldRecharge", "EnergyShieldRechargeDelay", "CharmLimit",
 }
 
 -- Per-skill values shown under "Main skills".
@@ -493,8 +493,13 @@ function handlers.compare(req)
 	local weaponSet = build.calcsTab.mainEnv and build.calcsTab.mainEnv.weaponSet or 1
 	local before = pickStats(base)
 	local results, overrides = {}, {}
+	-- Of the jewel sockets only those of the passive tree with a jewel in them.
+	local function inUse(slotName, slot)
+		return not isJewelSlot(slotName)
+			or itemsTab.items[slot.selItemId] ~= nil and (not slot.nodeId or build.spec.allocNodes[slot.nodeId] ~= nil)
+	end
 	for slotName, slot in pairs(itemsTab.slots) do
-		if itemsTab:IsItemValidForSlot(item, slotName) and not slot.inactive
+		if itemsTab:IsItemValidForSlot(item, slotName) and not slot.inactive and inUse(slotName, slot)
 			and (not slot.weaponSet or slot.weaponSet == weaponSet)
 			and (slot.weaponSet or not slot.shown or slot.shown()) then
 			local current = itemsTab.items[slot.selItemId]

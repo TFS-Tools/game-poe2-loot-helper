@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.4
+
+**Changed**
+- Item check: short bars in the colour of the rarity separate the parts of the small box, at the same height as on the
+  item card. The long lines are gone.
+- A charm slot shows as "+1 Charm slot", with the resistance charm for your lowest resistance as a hint. Before, the
+  effect of a worn charm was shown.
+- Jewels are compared only with the jewels in your passive tree, not with empty sockets.
+
+**Fixed**
+- The item card of the game was not found when it touches the upper edge of the screen or is beside the item.
+- Rows could be at the wrong height when the card has another order than the copied text, or when the game adds two
+  modifiers together.
+
 ## 0.2.3
 
 **Changed**

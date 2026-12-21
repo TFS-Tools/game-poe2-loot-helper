@@ -269,7 +269,6 @@ fn overlay_in_game_pictures() {
             rows: found.rows.iter().map(|y| y.map(at)).collect(),
             row: at(found.row),
             head: at(found.head),
-            short: found.short,
         });
         let started = Instant::now();
         let p = crate::overlay::render(&ctx, &mut raster, &content, &theme, Some(&art), &spot, scale, (w as f32, h as f32), &mut 300.0, vec![]);

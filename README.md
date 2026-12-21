@@ -164,7 +164,8 @@ Hover over an item in game and press the hotkey (default **Alt+D**, changeable o
 release the keys, two boxes attach to the item card of the game, in the look of the item's rarity:
 
 - **Beside the card:** changed resistances, defences and attributes, and in the row of each modifier the difference to
-  the same modifier of the item you wear (▲ +230 Life, ▼ −420 DPS). Below a line: the modifiers you lose.
+  the same modifier of the item you wear (▲ +230 Life, ▼ −420 DPS). Below a bar: the modifiers you lose.
+  A charm slot more shows with the resistance charm for your lowest resistance.
 - **Above or below the card**, as wide as the card: verdict and warnings; on the left damage, effective HP, life and
   mana, on the right the DPS of each skill.
 
@@ -177,7 +178,8 @@ Each box goes to the side with more free space. The boxes show only values that 
 - **Hard warnings first:** a resistance falls (further) below the cap, an attribute requirement is no longer met,
   spirit no longer covers your reservations. Any of these makes the verdict *Careful*.
 - **Changes:** life, energy shield, mana, resistances, max physical hit, evasion, armour,
-  deflection, free spirit and attributes. Rings are checked in both slots (best first), weapons in the weapon set
+  deflection, free spirit and attributes. Rings are checked in both slots, jewels against each
+  jewel in your passive tree (best first), weapons in the weapon set
   your build uses.
 - **Each modifier:** Path of Building calculates the item with and without the modifier, also for the item you wear
   (what you lose), and the DPS change of each skill. Modifiers that do not fit your character (attack or spell,

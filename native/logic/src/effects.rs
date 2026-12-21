@@ -80,6 +80,12 @@ const MAX_CHANGES: usize = 3;
 pub fn effect_changes(before: &Stats, after: &Stats) -> Vec<Change> {
     let diff = |key: &str, factor: f64| round1((after.get(key) - before.get(key)) * factor);
     let mut out = Vec::new();
+    // The slot counts, not the charm that is in it by chance.
+    let charms = after.get("CharmLimit") - before.get("CharmLimit");
+    if charms != 0.0 {
+        let label = if charms.abs() == 1.0 { "Charm slot" } else { "Charm slots" };
+        return vec![Change { key: "CharmLimit".into(), label: label.into(), delta: charms, unit: "", good: charms > 0.0 }];
+    }
     let mut add = |key: &str, label: &str, delta: f64, unit| {
         if delta != 0.0 {
             out.push(Change { key: key.into(), label: label.into(), delta, unit, good: delta > 0.0 });
@@ -104,6 +110,14 @@ pub fn effect_changes(before: &Stats, after: &Stats) -> Vec<Change> {
     out
 }
 
+/// The resistance charm for the lowest resistance, if one is below the cap. Values of the charms without quality.
+fn charm_hint(stats: &Stats) -> Option<String> {
+    let all = [("Fire", 25), ("Cold", 25), ("Lightning", 25), ("Chaos", 18)];
+    let open = all.iter().filter(|(e, _)| stats.get(&format!("Missing{e}Resist")) > 0.0);
+    let (name, value) = open.min_by(|a, b| stats.get(&format!("{}Resist", a.0)).total_cmp(&stats.get(&format!("{}Resist", b.0))))?;
+    Some(format!("+{value}% {name} res"))
+}
+
 pub fn mod_effects(part: &EffectsPart, side: Side, profile: &Profile) -> Vec<ModEffect> {
     part.mods
         .iter()
@@ -112,7 +126,8 @@ pub fn mod_effects(part: &EffectsPart, side: Side, profile: &Profile) -> Vec<Mod
                 Side::Gained => effect_changes(&m.without, &part.full),
                 Side::Lost => effect_changes(&part.full, &m.without),
             };
-            ModEffect { text: m.text.clone(), dim: m.inactive || !fits_profile(&m.text, !changes.is_empty(), profile), changes }
+            let hint = changes.iter().any(|c| c.key == "CharmLimit" && c.good).then(|| charm_hint(&part.full)).flatten();
+            ModEffect { text: m.text.clone(), dim: m.inactive || !fits_profile(&m.text, !changes.is_empty(), profile), changes, hint }
         })
         .collect()
 }
@@ -126,21 +141,32 @@ pub struct Net {
     pub lost: Vec<ModEffect>,
 }
 
+/// Adds the changes of another modifier.
+pub fn add_changes(changes: &mut Vec<Change>, more: Vec<Change>) {
+    for m in more {
+        match changes.iter_mut().find(|c| c.key == m.key) {
+            Some(c) => c.delta = round1(c.delta + m.delta),
+            None => changes.push(m),
+        }
+    }
+    for c in changes {
+        c.good = c.delta > 0.0;
+        if c.key == "CharmLimit" {
+            c.label = if c.delta.abs() == 1.0 { "Charm slot" } else { "Charm slots" }.into();
+        }
+    }
+}
+
 pub fn net_effects(gained: &[ModEffect], lost: &[ModEffect]) -> Net {
-    let kind = |m: &ModEffect| m.text.chars().filter(|c| !(c.is_ascii_digit() || "+-.".contains(*c))).collect::<String>().to_lowercase();
+    let kind = |m: &ModEffect| m.text.chars().filter(|c| !(c.is_ascii_digit() || "+-.".contains(*c))).collect::<String>().to_lowercase().replace("charm slots", "charm slot");
     let mut lost = lost.to_vec();
     let rows = gained.iter().map(|g| {
         let Some(i) = lost.iter().position(|l| kind(l) == kind(g)) else { return g.clone() };
         let mut changes = g.changes.clone();
-        for l in lost.remove(i).changes {
-            match changes.iter_mut().find(|c| c.key == l.key) {
-                Some(c) => c.delta = round1(c.delta + l.delta),
-                None => changes.push(l),
-            }
-        }
+        add_changes(&mut changes, lost.remove(i).changes);
         changes.retain(|c| c.delta.abs() >= if c.key == "CombinedDPS" { 1.0 } else { 0.1 });
-        changes.iter_mut().for_each(|c| c.good = c.delta > 0.0);
-        ModEffect { changes, ..g.clone() }
+        let hint = g.hint.clone().filter(|_| changes.iter().any(|c| c.good));
+        ModEffect { changes, hint, ..g.clone() }
     });
     let rows = rows.collect();
     Net { rows, lost }
@@ -173,6 +199,28 @@ mod tests {
         ] {
             assert_eq!(fits_profile(text, true, &p), want, "{text}");
         }
+    }
+
+    #[test]
+    fn a_charm_slot_counts_as_a_slot_with_a_hint_for_the_lowest_resistance() {
+        let stats = |slots: f64, lightning: f64| {
+            Stats::from([("CharmLimit", slots), ("FireResist", 75.0), ("ColdResist", 40.0), ("MissingColdResist", 35.0), ("LightningResist", lightning), ("LightningResistTotal", lightning), ("MissingLightningResist", 75.0 - lightning)])
+        };
+        let part = |text: &str, slots, lightning| EffectsPart {
+            full: stats(slots, lightning),
+            mods: vec![ModWithout { text: text.into(), without: stats(0.0, 5.0), ..Default::default() }],
+            ..Default::default()
+        };
+        let two = mod_effects(&part("Has 2 Charm Slots", 2.0, 30.0), Side::Gained, &melee());
+        let one = mod_effects(&part("Has 1 Charm Slot", 1.0, 30.0), Side::Lost, &melee());
+        let net = net_effects(&two, &one);
+        assert!(net.lost.is_empty());
+        let row = &net.rows[0];
+        assert_eq!((row.changes.len(), row.changes[0].label.as_str(), row.changes[0].delta), (1, "Charm slot", 1.0));
+        assert_eq!(row.hint.as_deref(), Some("+25% Lightning res"));
+        // The same number of slots: no change.
+        let same = net_effects(&two, &mod_effects(&part("Has 2 Charm Slots", 2.0, 30.0), Side::Lost, &melee()));
+        assert!(same.rows[0].changes.is_empty() && same.rows[0].hint.is_none());
     }
 
     #[test]
@@ -235,6 +283,7 @@ mod tests {
     #[test]
     fn sets_the_same_modifiers_of_both_items_against_each_other() {
         let m = |text: &str, changes: &[(&str, f64)]| ModEffect {
+            hint: None,
             text: text.into(),
             changes: changes.iter().map(|(k, d)| Change { key: k.to_string(), label: k.to_string(), delta: *d, unit: "", good: *d > 0.0 }).collect(),
             dim: false,

@@ -3,7 +3,7 @@
 //! box above or below the card with verdict, damage, life, mana and warnings.
 use crate::{
     core::{Check, Content},
-    lines::{card_lines, lines_of},
+    lines::{card_lines, lines_of, part_starts, same_kind},
     place::{around, Rect as Area},
     theme::{fade, game, Theme},
     widgets::{btn, icon_btn, Kind},
@@ -14,10 +14,10 @@ use base::{
 };
 use eframe::egui::{self, pos2, text::LayoutJob, vec2, Align, Align2, Color32, Context, CornerRadius, Galley, Layout, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind, TextFormat, TextureHandle, Ui, UiBuilder, Vec2};
 use logic::{
-    effects::{net_effects, Net},
+    effects::{add_changes, net_effects, Net},
     verdict::added_damage,
 };
-use pictures::{without_ranges, Head, Look, Picture};
+use pictures::{Head, Look, Picture};
 use std::sync::Arc;
 
 /// Width of the wide box when the game's card was not found.
@@ -44,8 +44,6 @@ pub struct Card {
     pub row: f32,
     /// Lower edge of the title bar.
     pub head: f32,
-    /// The game shows the lines without the possible ranges.
-    pub short: bool,
 }
 
 pub enum Spot {
@@ -298,16 +296,43 @@ pub fn show(ui: &mut Ui, content: &Content, t: &Theme, art: Option<&Art>, spot: 
     res
 }
 
-/// Middle of the row for this line. A row that was not found: counted from the next one that was.
-fn row_place(card: &Card, line: usize) -> Option<f32> {
-    let (near, y) = card.rows.iter().enumerate().filter_map(|(i, y)| Some((i, (*y)?))).min_by_key(|(i, _)| i.abs_diff(line))?;
-    Some(y + (line as f32 - near as f32) * card.row).filter(|y| *y > card.rect.top() && *y < card.rect.bottom())
+/// Middle of the row for this line. A row that was not found: the row of the same modifier with other numbers, or
+/// counted from the next one that was found. None: the place belongs to another modifier.
+fn row_place(card: &Card, lines: &[String], line: usize) -> Option<f32> {
+    let found = || card.rows.iter().enumerate().filter_map(|(i, y)| Some((i, (*y)?)));
+    if let Some((_, y)) = found().find(|r| r.0 == line).or_else(|| found().find(|r| same_kind(&lines[r.0], &lines[line]))) {
+        return Some(y);
+    }
+    let (near, y) = found().min_by_key(|(i, _)| i.abs_diff(line))?;
+    let y = y + (line as f32 - near as f32) * card.row;
+    (y > card.head && y < card.rect.bottom() && found().all(|r| (r.1 - y).abs() > card.row * 0.6)).then_some(y)
+}
+
+/// The middle between the last row of one part and the first row of the next one.
+fn bars(card: &Card, starts: &[usize]) -> Vec<f32> {
+    let mut bars = Vec::new();
+    for (i, &start) in starts.iter().enumerate() {
+        let from = if i > 0 { starts[i - 1] } else { 0 };
+        let to = starts.get(i + 1).copied().unwrap_or(card.rows.len()).min(card.rows.len());
+        let rows = |r: std::ops::Range<usize>| card.rows.get(r).unwrap_or_default().iter().flatten().copied();
+        let above = rows(from..start).reduce(f32::max);
+        let below = rows(start..to).reduce(f32::min);
+        if let (Some(a), Some(b)) = (above, below) {
+            // The game leaves more room there than between two rows of one part.
+            if b - a > card.row * 1.15 && b - a < card.row * 2.0 {
+                bars.push((a + b) / 2.0);
+            }
+        }
+    }
+    bars
 }
 
 /// The modifiers for the side box.
 struct Side {
-    /// Middle of the row, how the game shows the line, and what changes.
-    rows: Vec<(f32, String, ModEffect)>,
+    /// Middle of the row and what changes.
+    rows: Vec<(f32, ModEffect)>,
+    /// Where the game has a bar between two parts.
+    bars: Vec<f32>,
     /// Upper and lower edge of all modifiers on the card, also of those that change nothing.
     modifiers: Option<(f32, f32)>,
     /// Without a row on the card: the lost modifiers.
@@ -319,18 +344,22 @@ impl Side {
     fn new(card: &Card, c: &Check, net: Net, ready: bool) -> Self {
         let lines = card_lines(&c.text);
         let found = lines_of(net.rows.iter().map(|m| m.text.as_str()), &lines);
-        let mut side = Side { rows: Vec::new(), modifiers: None, others: Vec::new(), ready };
+        let mut side = Side { rows: Vec::new(), bars: bars(card, &part_starts(&c.text)), modifiers: None, others: Vec::new(), ready };
         for (m, line) in net.rows.into_iter().zip(found) {
-            match line.and_then(|i| Some((row_place(card, i)?, i))) {
-                Some((y, i)) => {
+            match line.and_then(|i| row_place(card, &lines, i)) {
+                Some(y) => {
                     let (top, bottom) = side.modifiers.unwrap_or((f32::MAX, 0.0));
                     side.modifiers = Some((top.min(y - card.row / 2.0), bottom.max(y + card.row / 2.0)));
-                    side.rows.push((y, if card.short { without_ranges(&lines[i]) } else { lines[i].clone() }, m));
+                    // The game adds two modifiers of the same kind together.
+                    match side.rows.iter_mut().find(|r| (r.0 - y).abs() < card.row * 0.5) {
+                        Some((_, first)) => add_changes(&mut first.changes, m.changes),
+                        None => side.rows.push((y, m)),
+                    }
                 }
                 None => side.others.push(m),
             }
         }
-        side.rows.retain(|r| !r.2.changes.is_empty());
+        side.rows.retain(|r| !r.1.changes.is_empty());
         side.others.extend(net.lost);
         side.others.retain(|m| !m.changes.is_empty());
         side
@@ -346,6 +375,9 @@ fn amounts(ui: &Ui, m: &ModEffect, size: f32, below: Option<Align>, s: &Style) -
             job.append("\n", 0.0, TextFormat::simple(game(size), color));
         }
         job.append(&amount(c), if i > 0 && below.is_none() { size } else { 0.0 }, TextFormat::simple(game(size), color));
+    }
+    if let Some(hint) = m.hint.as_ref().filter(|_| !m.changes.is_empty()) {
+        job.append(&format!("{}({hint})", if below.is_some() { "\n" } else { " " }), 0.0, TextFormat::simple(game(size * 0.9), s.muted));
     }
     ui.painter().layout_job(job)
 }
@@ -370,7 +402,7 @@ fn side_box(ui: &Ui, card: &Card, side: &Side, changes: &[Change], left: bool, r
     let (rows, others, values, columns, above, wide, end) = loop {
         let size = TEXT * k;
         let line = ROW * k;
-        let rows: Vec<_> = side.rows.iter().map(|r| amounts(ui, &r.2, 17.0f32.min(card.row * 0.78) * k, None, s)).collect();
+        let rows: Vec<_> = side.rows.iter().map(|r| amounts(ui, &r.1, 17.0f32.min(card.row * 0.78) * k, None, s)).collect();
         let others: Vec<_> = side
             .others
             .iter()
@@ -425,19 +457,16 @@ fn side_box(ui: &Ui, card: &Card, side: &Side, changes: &[Change], left: bool, r
     };
     if above && !values.is_empty() {
         table(card.head + 7.0);
-        if side.modifiers.is_some() {
-            s.line_at(ui, pos2(whole.center().x, first - 3.0), width);
-        }
     }
 
-    // Dim lines above and below each row, up to the text on the card.
-    let dim = Stroke::new(1.0, fade(s.name, 0.28));
-    for ((y, line, _), g) in side.rows.iter().zip(rows) {
-        let half = (text(line.clone(), card.row * 0.861, s.muted).size().x / 2.0 + 10.0).min(card.rect.width() / 2.0);
-        let across = if left { inner.left()..=card.rect.center().x - half } else { card.rect.center().x + half..=inner.right() };
-        for y in [y - card.row / 2.0, y + card.row / 2.0] {
-            p.hline(across.clone(), y, dim);
-        }
+    // The bars of the game, at the same height as on its card: above the modifiers and between their parts.
+    if side.modifiers.is_some() {
+        s.line_at(ui, pos2(whole.center().x, first - card.row * 0.18), width);
+    }
+    for y in &side.bars {
+        s.line_at(ui, pos2(whole.center().x, *y), width);
+    }
+    for ((y, _), g) in side.rows.iter().zip(rows) {
         // At the edge next to the card.
         let x = if left { inner.right() - g.size().x } else { inner.left() };
         p.galley(pos2(x, y - g.size().y / 2.0), g, Color32::WHITE);
@@ -451,10 +480,7 @@ fn side_box(ui: &Ui, card: &Card, side: &Side, changes: &[Change], left: bool, r
     if !others.is_empty() {
         s.line_at(ui, pos2(whole.center().x, y + 5.0), width);
         y += 12.0;
-        for (i, (name, value)) in others.into_iter().enumerate() {
-            if i > 0 {
-                p.hline(inner.x_range(), y - 2.0, dim);
-            }
+        for (name, value) in others {
             let (a, b) = if left { (inner.left(), inner.right()) } else { (inner.right() - name.size().x, inner.left()) };
             let height = name.size().y.max(value.size().y);
             p.galley(pos2(b, y + (height - value.size().y) / 2.0), value, s.muted);
@@ -689,7 +715,8 @@ fn skills(c: &Check, s: &Style) -> Vec<Line> {
 /// The modifier on the left, its effects below each other on the right.
 fn modifier(ui: &mut Ui, m: &ModEffect, color: Color32, s: &Style) {
     let share = if m.dim { 0.55 } else { 1.0 };
-    let galleys: Vec<_> = m.changes.iter().map(|c| ui.painter().layout_no_wrap(amount(c), game(TEXT - 0.5), fade(s.tone(c.good), share))).collect();
+    let mut galleys: Vec<_> = m.changes.iter().map(|c| ui.painter().layout_no_wrap(amount(c), game(TEXT - 0.5), fade(s.tone(c.good), share))).collect();
+    galleys.extend(m.hint.iter().map(|h| ui.painter().layout_no_wrap(format!("({h})"), game(TEXT - 1.5), s.muted)));
     let right = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max);
     let left = ui.painter().layout(m.text.clone(), game(TEXT - 0.5), fade(color, share), (ui.available_width() - right - 12.0).max(60.0));
     let r = space(ui, left.size().y.max(galleys.iter().map(|g| g.size().y).sum()));
@@ -781,4 +808,32 @@ fn buttons(ui: &mut Ui, c: &Check, v: &SlotVerdict, first: bool, s: &Style, acti
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(rows: &[Option<f32>]) -> Card {
+        Card { rect: Rect::from_min_max(pos2(100.0, 0.0), pos2(500.0, 400.0)), rows: rows.to_vec(), row: 20.0, head: 50.0 }
+    }
+
+    #[test]
+    fn a_row_that_was_not_found_never_covers_another_modifier() {
+        let lines = ["+5 to Armour", "+47 to Accuracy Rating", "+54 to Accuracy Rating", "+9 to Strength", "+9 to Dexterity"].map(String::from);
+        let c = card(&[Some(100.0), None, Some(120.0), None, Some(200.0)]);
+        let places: Vec<_> = (0..5).map(|i| row_place(&c, &lines, i)).collect();
+        assert_eq!(places, [Some(100.0), Some(120.0), Some(120.0), Some(140.0), Some(200.0)]);
+        let c = card(&[Some(100.0), None, Some(120.0), None, Some(140.0)]);
+        assert_eq!(row_place(&c, &lines, 3), None);
+    }
+
+    #[test]
+    fn bars_are_only_where_the_game_leaves_room() {
+        assert_eq!(bars(&card(&[Some(100.0), Some(128.0), Some(148.0)]), &[1]), [114.0]);
+        // Another order than in the text.
+        assert_eq!(bars(&card(&[Some(120.0), Some(100.0), Some(148.0)]), &[2]), [134.0]);
+        assert!(bars(&card(&[Some(100.0), None, Some(120.0)]), &[1]).is_empty());
+        assert!(bars(&card(&[]), &[]).is_empty());
+    }
 }

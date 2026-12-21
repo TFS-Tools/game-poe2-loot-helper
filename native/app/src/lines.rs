@@ -18,6 +18,17 @@ pub fn card_lines(text: &str) -> Vec<String> {
     lines
 }
 
+/// The number of the first line of each part (implicit modifiers, modifiers, …) after the first one.
+pub fn part_starts(text: &str) -> Vec<usize> {
+    let parts: Vec<&str> = text.split("--------").collect();
+    let from = parts.iter().position(|p| p.contains("Item Level:")).unwrap_or(0) + 1;
+    let ends = (from + 1..=parts.len()).map(|n| card_lines(&parts[..n].join("--------")).len());
+    let mut starts: Vec<usize> = ends.filter(|n| *n > 0).collect();
+    starts.dedup();
+    starts.pop(); // the end of the last part
+    starts
+}
+
 /// Without the notes that are only in the copied text: "+10 to Strength (implicit)", "… — Unscalable Value".
 fn clean(line: &str) -> &str {
     let line = line.split(" — ").next().unwrap_or(line).trim_end();
@@ -31,6 +42,11 @@ fn key(text: &str) -> String {
 
 fn without_numbers(text: &str) -> String {
     text.chars().filter(|c| !(c.is_ascii_digit() || "+-.".contains(*c))).collect()
+}
+
+/// The same modifier, perhaps with other numbers. The game adds such modifiers together on its card.
+pub fn same_kind(a: &str, b: &str) -> bool {
+    without_numbers(&key(a)) == without_numbers(&key(b))
 }
 
 /// For each modifier the number of its line; each line belongs to one modifier only.
@@ -67,6 +83,13 @@ mod tests {
     fn a_reminder_without_an_end_hides_only_its_modifier() {
         let text = "Item Level: 9\n--------\n{ Implicit Modifier }\nHas 1(1-3) Charm Slot\n(Charms are used\nby themselves.\n{ Prefix Modifier }\n+5 to Armour\n(Open\n--------\nCorrupted";
         assert_eq!(card_lines(text), ["Has 1(1-3) Charm Slot", "+5 to Armour", "Corrupted"]);
+    }
+
+    #[test]
+    fn knows_where_a_part_begins() {
+        assert_eq!(part_starts(HELMET), [1, 4]);
+        assert_eq!(part_starts("Item Level: 9\n--------\n+5 to Armour"), [0usize; 0]);
+        assert_eq!(part_starts("Item Level: 9"), [0usize; 0]);
     }
 
     #[test]

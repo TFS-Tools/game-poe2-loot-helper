@@ -48,6 +48,18 @@ fn calculates_like_path_of_building() {
     let plain = "Item Class: Gloves\nRarity: Rare\nTest Fist\nSuede Bracers\n--------\nItem Level: 60\n--------\n+60 to maximum Life\n";
     assert_eq!(engine.compare(plain).unwrap().0.item.quality.unwrap_or(0.0), 0.0);
 
+    // A jewel: only the sockets of the passive tree that have a jewel.
+    let jewel = "Item Class: Jewels\nRarity: Rare\nTest Heart\nRuby\n--------\nItem Level: 60\n--------\n12% increased Armour\n";
+    let sockets = engine.compare(jewel).unwrap().0.slots;
+    println!("jewels: {:?}, compared: {:?}", ov.jewels.iter().map(|j| &j.slot).collect::<Vec<_>>(), sockets.iter().map(|s| &s.slot).collect::<Vec<_>>());
+    assert!(sockets.iter().all(|s| s.replaces.is_some() && ov.jewels.iter().any(|j| j.slot == s.slot)));
+    assert!(!ov.jewels.is_empty() && !sockets.is_empty());
+    // Charm slots are counted.
+    let belt = "Item Class: Belts\nRarity: Rare\nTest Girdle\nLinen Belt\n--------\nItem Level: 57\n--------\n{ Implicit Modifier }\n38(30-40)% increased Mana Recovery from Flasks\n{ Implicit Modifier }\nHas 2(1-2) Charm Slots\n--------\n+67(60-79) to maximum Life\n";
+    let part = engine.effects("Belt", "gained", belt).unwrap();
+    let charm = part.mods.iter().find(|m| m.text.contains("Charm Slots")).unwrap();
+    assert_eq!(part.full.get("CharmLimit") - charm.without.get("CharmLimit"), 2.0);
+
     // Copied with the possible range: shown with the value of the item.
     let rolled = "Item Class: Rings\nRarity: Rare\nTest Loop\nSapphire Ring\n--------\nItem Level: 60\n--------\n{ Prefix Modifier \"Virile\" (Tier: 3) }\n+80(70-84) to maximum Life\n";
     let part = engine.effects("Ring 1", "gained", rolled).unwrap();

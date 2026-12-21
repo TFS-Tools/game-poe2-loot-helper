@@ -701,6 +701,9 @@ impl Core {
             let class = text.lines().find_map(|l| l.strip_prefix("Item Class: ")).unwrap_or("unknown").trim();
             Stop::NothingToCheck(format!("not equipment ({class})"))
         })?;
+        if cmp.slots.is_empty() && text.lines().any(|l| l.trim() == "Item Class: Jewels") {
+            return Err(Stop::Problem("There is no jewel in your passive tree to compare with.".into()));
+        }
         if cmp.slots.is_empty() {
             return Err(Stop::NothingToCheck(format!("{} does not go into any equipment slot", cmp.item.short_name())));
         }

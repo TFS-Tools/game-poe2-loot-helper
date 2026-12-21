@@ -154,7 +154,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "base"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -329,7 +329,7 @@ checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 
 [[package]]
 name = "companion"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "base",
  "eframe",
@@ -590,7 +590,7 @@ dependencies = [
 
 [[package]]
 name = "engine"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "base",
  "mlua",
@@ -1238,7 +1238,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "logic"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "base",
  "regex",
@@ -1282,7 +1282,7 @@ checksum = "59dbb09ed53f8e4f314e353dc6c1853ae5b4c480a668a422657804a544ea9f65"
 
 [[package]]
 name = "mcp"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "base",
  "engine",
@@ -1862,7 +1862,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "pictures"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "ab_glyph",
  "base",
