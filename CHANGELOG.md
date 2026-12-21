@@ -14,6 +14,9 @@
 **Added**
 - Right-click menu with Cut, Copy and Paste in the text boxes for the links and the font file.
 
+**Changed**
+- Item check: the headline of the small box is now "If you switch".
+
 ## 0.2.7
 
 **Changed**

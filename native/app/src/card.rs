@@ -437,7 +437,7 @@ fn side_box(ui: &Ui, card: &Card, side: &Side, left: bool, room: f32, s: &Style)
     s.back(ui, Rect::from_min_max(head.left_bottom(), whole.max));
     let double = head.height() > (SINGLE_HEIGHT + DOUBLE_HEIGHT) / 2.0;
     s.head(ui, head, double);
-    title(ui, head.center(), "For your build", if double { 19.0 } else { 16.0 }, s.name, width - if double { 100.0 } else { 62.0 });
+    title(ui, head.center(), "If you switch", if double { 19.0 } else { 16.0 }, s.name, width - if double { 100.0 } else { 62.0 });
 
     let inner = whole.shrink2(vec2(pad, 0.0));
     // The bars of the game, at the same height as on its card.
