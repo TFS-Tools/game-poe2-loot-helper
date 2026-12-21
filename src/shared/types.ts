@@ -121,8 +121,6 @@ export interface StoredBuild {
   snapshotAt?: string;
   /** League display name from poe.ninja, e.g. "Forbidden Rites". */
   leagueName?: string;
-  /** Item pictures from the poe.ninja profile (only for poe.ninja). */
-  icons?: ItemIcon[];
   /** Items equipped via "Equip in my build" since the code was taken; applied on every load. */
   equips?: EquipRecord[];
 }
@@ -134,24 +132,6 @@ export interface EquipRecord {
   name: string;
   /** ISO time it was equipped. */
   at: string;
-}
-
-export interface ItemIcon {
-  /** "Title, Base" for rare/unique items, the full name otherwise – matches PoB's item name. */
-  name: string;
-  /** Base type, e.g. "Barbed Bracers" – rare and magic items look like their base. */
-  base?: string;
-  /** true for unique items – their picture is their own, not the base's. */
-  unique?: boolean;
-  /** Game inventory id: Weapon, Offhand, Weapon2, Offhand2, Helm, BodyArmour, Gloves, Boots, Amulet, Ring, Ring2, Belt, Flask. */
-  inventoryId: string;
-  /** Position for flasks and charms (0-based). */
-  x?: number;
-  /** Image on GGG's CDN (https://web.poecdn.com/...). */
-  url: string;
-  /** Size in inventory cells. */
-  w?: number;
-  h?: number;
 }
 
 export interface NinjaCharacter {
@@ -214,6 +194,8 @@ export interface BuildView {
   build?: StoredBuild;
   settings: Settings;
   overview?: Overview;
+  /** Item pictures from the installed game: item name → data URL. */
+  pictures: Record<string, string>;
   engine: 'starting' | 'ready' | 'failed';
   engineError?: string;
   loadMs?: number;

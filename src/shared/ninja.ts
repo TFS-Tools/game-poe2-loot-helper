@@ -1,4 +1,4 @@
-import type { ItemIcon, NinjaCharacter } from './types';
+import type { NinjaCharacter } from './types';
 
 /**
  * poe.ninja character lookup. poe.ninja publishes characters with public profiles, including the
@@ -52,33 +52,6 @@ export interface NinjaBuild {
   className?: string;
   /** League display name, e.g. "Forbidden Rites". */
   leagueName?: string;
-  /** Item pictures (only images on GGG's CDN are kept). */
-  icons?: ItemIcon[];
-}
-
-const ICON_HOST = 'https://web.poecdn.com/';
-
-/** Item pictures from poe.ninja's profile data (equipment, flasks/charms, jewels). */
-export function iconsFromModel(model: Record<string, unknown>): ItemIcon[] {
-  const icons: ItemIcon[] = [];
-  for (const key of ['items', 'flasks', 'jewels']) {
-    const list = model[key];
-    if (!Array.isArray(list)) continue;
-    for (const entry of list) {
-      const d = (entry as { itemData?: Record<string, unknown> })?.itemData;
-      if (!d) continue;
-      const url = str(d.icon);
-      const typeLine = str(d.typeLine);
-      const inventoryId = str(d.inventoryId);
-      if (!url || !url.startsWith(ICON_HOST) || !typeLine || !inventoryId) continue;
-      const name = str(d.name);
-      const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
-      const base = str(d.baseType);
-      const unique = /^(Unique|Relic)$/i.test(str(d.frameTypeId) ?? '') || d.frameType === 3;
-      icons.push({ name: name ? `${name}, ${typeLine}` : typeLine, ...(base ? { base } : {}), ...(unique ? { unique: true } : {}), inventoryId, x: num(d.x), w: num(d.w), h: num(d.h), url });
-    }
-  }
-  return icons;
 }
 
 export type FetchLike = (
@@ -104,7 +77,7 @@ const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
 const profilePath = (c: NinjaCharacter) => `${encodeURIComponent(c.account)}/${encodeURIComponent(c.league)}/${encodeURIComponent(c.character)}`;
 
 /**
- * Profile data with the item pictures, at the address poe.ninja's own profile page uses. The last part
+ * Profile data (last check, level, league), at the address poe.ninja's own profile page uses. The last part
  * is poe.ninja's data version; 0 ("not known") always returns the newest data, as on poe.ninja's page.
  */
 const PROFILE_MODEL = 'https://poe.ninja/api/protected/characters/poe2/profile/characters';
@@ -112,11 +85,6 @@ const PROFILE_MODEL = 'https://poe.ninja/api/protected/characters/poe2/profile/c
 async function fetchProfileModel(c: NinjaCharacter, userAgent: string, fetchImpl: FetchLike): Promise<Record<string, unknown>> {
   const model = JSON.parse(await get(fetchImpl, `${PROFILE_MODEL}/${profilePath(c)}/model/0`, userAgent)) as { charModel?: Record<string, unknown> };
   return model.charModel ?? {};
-}
-
-/** Only the item pictures of a character's poe.ninja profile (for builds loaded from a PoB file or code). */
-export async function fetchNinjaIcons(c: NinjaCharacter, userAgent: string, fetchImpl: FetchLike = fetch): Promise<ItemIcon[]> {
-  return iconsFromModel(await fetchProfileModel(c, userAgent, fetchImpl));
 }
 
 /**
@@ -141,6 +109,5 @@ export async function fetchNinjaBuild(c: NinjaCharacter, userAgent: string, fetc
     level: typeof meta.level === 'number' ? meta.level : undefined,
     className: str(meta.class),
     leagueName: str(meta.league),
-    ...(Object.keys(meta).length ? { icons: iconsFromModel(meta) } : {}),
   };
 }

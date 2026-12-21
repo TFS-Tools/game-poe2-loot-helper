@@ -6,13 +6,12 @@ import { readItemText as readGameItemText } from '@poe2/core/clipboard';
 import { validateHotkey } from '@poe2/core/hotkey';
 import { foregroundWindowHandle } from '@poe2/core/win32';
 import { keepWindowFrameClean } from '@poe2/core/window';
-import { characterLink, fetchNinjaBuild, fetchNinjaIcons, parseCharacterLink } from '../shared/ninja';
+import { characterLink, fetchNinjaBuild, parseCharacterLink } from '../shared/ninja';
 import type { McpSetup,
   BuildSource,
   BuildView,
   Comparison,
   EquipRecord,
-  ItemIcon,
   NinjaCharacter,
   OverlayContent,
   Overview,
@@ -34,6 +33,7 @@ import { buildFromLink } from '../shared/targetlink';
 import { makeTarget, targetName } from '../shared/targetstore';
 import { judgeItem } from '../shared/verdict';
 import { Engine } from './engine';
+import { GamePictures, pictureReader } from './gamepictures';
 import { checkForUpdates, downloadUpdate, initUpdates, installUpdate, openReleasePage, updateState } from './updater';
 import { log } from './log';
 import { Overlay } from './overlay';
@@ -68,25 +68,6 @@ function sanitizeNinja(v: unknown): NinjaCharacter | undefined {
   return { account: account.slice(0, 100), character: character.slice(0, 100), league };
 }
 
-function sanitizeIcons(v: unknown): ItemIcon[] | undefined {
-  if (!Array.isArray(v)) return undefined;
-  const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);
-  return v
-    .filter((i): i is Record<string, unknown> => !!i && typeof i === 'object')
-    .filter((i) => typeof i.name === 'string' && typeof i.inventoryId === 'string' && typeof i.url === 'string' && i.url.startsWith('https://web.poecdn.com/'))
-    .slice(0, 100)
-    .map((i) => ({
-      name: i.name as string,
-      ...(typeof i.base === 'string' ? { base: i.base } : {}),
-      ...(i.unique === true ? { unique: true } : {}),
-      inventoryId: i.inventoryId as string,
-      url: i.url as string,
-      x: num(i.x),
-      w: num(i.w),
-      h: num(i.h),
-    }));
-}
-
 function sanitizeEquips(v: unknown): EquipRecord[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const list = v
@@ -111,7 +92,6 @@ function sanitizeBuild(v: unknown): StoredBuild | undefined {
   } else if (src?.kind === 'file' && typeof src.path === 'string' && /\.xml$/i.test(src.path) && typeof src.name === 'string') {
     source = { kind: 'file', path: src.path, name: src.name.slice(0, 200) };
   }
-  const icons = sanitizeIcons(b.icons);
   const equips = sanitizeEquips(b.equips);
   return {
     code,
@@ -119,7 +99,6 @@ function sanitizeBuild(v: unknown): StoredBuild | undefined {
     importedAt: b.importedAt,
     ...(typeof b.snapshotAt === 'string' ? { snapshotAt: b.snapshotAt } : {}),
     ...(source.kind === 'ninja' && typeof b.leagueName === 'string' ? { leagueName: b.leagueName.slice(0, 80) } : {}),
-    ...(icons ? { icons } : {}),
     ...(equips ? { equips } : {}),
   };
 }
@@ -282,8 +261,15 @@ function setTarget(xml: string, name: string, source: 'paste' | 'file' | 'link',
 }
 
 
+/** Pictures of all items shown, from the installed game. */
+const pictures = new GamePictures(pictureReader(join(__dirname, 'icons.mjs'), log), () => pushView(), log);
+
+function shownItems(ov: Overview | undefined) {
+  return [...(ov?.gear ?? []), ...(ov?.jewels ?? [])].flatMap((g) => (g.item ? [g.item] : []));
+}
+
 function view(): BuildView {
-  return { build: store.build, settings: store.settings, overview, engine: engineState, engineError, loadMs, hotkeyActive, target: targetView(), update: updateState() };
+  return { build: store.build, settings: store.settings, overview, pictures: pictures.get(shownItems(overview)), engine: engineState, engineError, loadMs, hotkeyActive, target: targetView(), update: updateState() };
 }
 
 let mainWin: BrowserWindow | null = null;
@@ -304,7 +290,7 @@ async function calculate(code: string, equips: EquipRecord[] = []): Promise<Over
   return result;
 }
 
-async function setBuild(code: string, source: BuildSource, extra: Pick<StoredBuild, 'snapshotAt' | 'icons' | 'leagueName' | 'equips'> = {}) {
+async function setBuild(code: string, source: BuildSource, extra: Pick<StoredBuild, 'snapshotAt' | 'leagueName' | 'equips'> = {}) {
   const ov = await calculate(code, extra.equips);
   if (source.kind !== 'file') stopWatchingFile();
   overview = ov;
@@ -329,34 +315,11 @@ async function refreshFromNinja(): Promise<Result> {
     const checked = nb.checkedAt ? Date.parse(nb.checkedAt) : NaN;
     const same = store.build?.source.kind === 'ninja' && store.build.source.character === ninja.character && store.build.source.account === ninja.account;
     const equips = same && Number.isFinite(checked) ? (store.build?.equips ?? []).filter((e) => Date.parse(e.at) > checked) : [];
-    if (nb.icons) iconCache = { key: `${ninja.account}/${ninja.league}/${ninja.character}`, at: Date.now(), icons: nb.icons };
-    await setBuild(code, { kind: 'ninja', ...ninja }, { snapshotAt: nb.checkedAt, icons: nb.icons, leagueName: nb.leagueName, equips });
+    await setBuild(code, { kind: 'ninja', ...ninja }, { snapshotAt: nb.checkedAt, leagueName: nb.leagueName, equips });
     return ok();
   } catch (err) {
     log(`ninja refresh failed: ${message(err)}`);
     return fail(err);
-  }
-}
-
-// ---------- Item pictures for builds from a file or code ----------
-
-/** Pictures come from the linked poe.ninja profile; at most one request every 10 minutes. */
-let iconCache: { key: string; at: number; icons: ItemIcon[] } | null = null;
-const ICON_CACHE_MS = 10 * 60_000;
-
-async function profileIcons(): Promise<ItemIcon[] | undefined> {
-  const ninja = store.settings.ninja;
-  if (!ninja) return undefined;
-  const key = `${ninja.account}/${ninja.league}/${ninja.character}`;
-  if (iconCache?.key === key && Date.now() - iconCache.at < ICON_CACHE_MS) return iconCache.icons;
-  try {
-    const icons = await fetchNinjaIcons(ninja, userAgent());
-    iconCache = { key, at: Date.now(), icons };
-    return icons;
-  } catch (err) {
-    log(`item pictures from poe.ninja not available: ${message(err)}`);
-    // Keep showing the pictures we had rather than none.
-    return iconCache?.key === key ? iconCache.icons : store.build?.icons;
   }
 }
 
@@ -377,7 +340,7 @@ async function loadFromFile(path: string): Promise<Result> {
     // Items equipped here after PoB last saved the file are not in it – keep them on top.
     const same = store.build?.source.kind === 'file' && store.build.source.path === path;
     const equips = same ? (store.build?.equips ?? []).filter((e) => Date.parse(e.at) > mtime) : [];
-    await setBuild(code, { kind: 'file', path, name }, { snapshotAt: new Date(mtime).toISOString(), equips, icons: await profileIcons() });
+    await setBuild(code, { kind: 'file', path, name }, { snapshotAt: new Date(mtime).toISOString(), equips });
     startFileWatch(path);
     return ok();
   } catch (err) {
@@ -565,7 +528,7 @@ function registerIpc() {
     const code = normalizeBuildCode(text);
     if (!code) return fail('The clipboard does not contain a Path of Building code.');
     try {
-      await setBuild(code, { kind: 'paste' }, { icons: await profileIcons() }); // a new code is the newest state: local items are dropped
+      await setBuild(code, { kind: 'paste' }); // a new code is the newest state: local items are dropped
       return ok();
     } catch (err) {
       return fail(err);

@@ -59,6 +59,15 @@ module.exports = (out) => {
         log.push(`gem groups: ${await js(wc, `document.querySelectorAll('.gem-group').length`)}`);
         log.push(`doll cells filled: ${await js(wc, `document.querySelectorAll('#doll .cell.filled').length`)}`);
         log.push(`msg: ${await text(wc, 'msg')}`);
+        // Item pictures come from the installed game; without it the item names are shown.
+        const pictures = `[...document.querySelectorAll('#doll img, #belt-items img, #jewels img')].map((i) => i.naturalWidth > 0)`;
+        await until(wc, `${pictures}.some(Boolean)`, 15_000).catch(() => log.push('no pictures (game not installed?)'));
+        const shown = await js(wc, pictures);
+        log.push(`pictures loaded: ${shown.filter(Boolean).length} of ${await js(wc, `document.querySelectorAll('#doll .cell.filled, #belt-items .cell.filled, #jewels .jewel').length`)} items`);
+        // A new size and a first capture make the hidden window paint; otherwise it returns an old frame.
+        win.setSize(1361, 961);
+        await wait(300);
+        await wc.capturePage();
         await snap(wc, '2-character.png');
 
         // Weapon set toggle switches the shown weapons.

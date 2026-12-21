@@ -1,5 +1,5 @@
 import type { Api } from '../main/preload';
-import type { BuildView, GearSlot, ItemIcon, ItemInfo, Overview, PobFileEntry, SkillDps, Stats, UpgradeCandidate, UpgradeRun, UpgradeSlotResult } from '../shared/types';
+import type { BuildView, GearSlot, ItemInfo, Overview, PobFileEntry, SkillDps, Stats, UpgradeCandidate, UpgradeRun, UpgradeSlotResult } from '../shared/types';
 import { UPGRADE_SLOTS } from '../shared/upgrades';
 import { fitAgainst } from '../shared/targets';
 import { acceleratorFromEvent, formatHotkey, validateHotkey } from '@poe2/core/hotkey';
@@ -73,38 +73,8 @@ async function run(button: HTMLButtonElement, action: () => Promise<{ ok: boolea
 
 // ---------- Items: pictures and tooltip ----------
 
-/** PoB slot → game inventory id (used when an item cannot be matched by name). */
-const INVENTORY_IDS: Record<string, string> = {
-  'Weapon 1': 'Weapon',
-  'Weapon 2': 'Offhand',
-  'Weapon 1 Swap': 'Weapon2',
-  'Weapon 2 Swap': 'Offhand2',
-  Helmet: 'Helm',
-  'Body Armour': 'BodyArmour',
-  Gloves: 'Gloves',
-  Boots: 'Boots',
-  Amulet: 'Amulet',
-  'Ring 1': 'Ring',
-  'Ring 2': 'Ring2',
-  Belt: 'Belt',
-};
-
-/**
- * Picture for an item: the same item on the poe.ninja profile; otherwise, for rare and magic items, any
- * item of the same base (they look like their base in game); for builds from poe.ninja itself also the
- * item in the same slot. Uniques only ever get their own picture.
- */
-function iconFor(item: ItemInfo, slot: string, icons: ItemIcon[]): string | undefined {
-  const byName = icons.find((i) => i.name === item.name);
-  if (byName) return byName.url;
-  if (item.rarity !== 'UNIQUE' && item.rarity !== 'RELIC') {
-    const byBase = icons.find((i) => i.base === item.base && !i.unique);
-    if (byBase) return byBase.url;
-  }
-  // A locally equipped item never shows the replaced item's picture.
-  if (current?.build?.source.kind !== 'ninja' || localSlots.has(slot)) return undefined;
-  return icons.find((i) => i.inventoryId === INVENTORY_IDS[slot])?.url;
-}
+/** Picture from the installed game; none if the game was not found or does not know the item. */
+const iconFor = (item: ItemInfo): string | undefined => current?.pictures[item.name];
 
 const rarityCls = (item: ItemInfo) => `rarity-${item.rarity.toLowerCase()}`;
 
@@ -142,16 +112,16 @@ function attachTooltip(target: HTMLElement, item: ItemInfo) {
   target.addEventListener('mouseleave', () => (tip().hidden = true));
 }
 
-function itemCell(item: ItemInfo | null, slot: string, icons: ItemIcon[], label: string): HTMLElement {
+function itemCell(item: ItemInfo | null, slot: string, label: string): HTMLElement {
   if (!item) return el('div', 'cell', el('span', 'empty-label', label));
-  const url = iconFor(item, slot, icons);
+  const url = iconFor(item);
   const cell = el('div', `cell filled ${rarityCls(item)}`);
   const nameTile = () => el('span', `tile-name ${rarityCls(item)}`, item.title ?? item.base);
   if (url) {
     const img = el('img');
     img.src = url;
     img.alt = item.title ?? item.base;
-    // Picture unavailable (offline, CDN change): show the name instead.
+    // Picture cannot be shown: show the name instead.
     img.addEventListener('error', () => img.replaceWith(nameTile()));
     cell.append(img);
   } else {
@@ -183,13 +153,13 @@ const DOLL: [string, string, string][] = [
   ['Belt', 'be', 'Belt'],
 ];
 
-function renderEquipment(ov: Overview, icons: ItemIcon[]) {
+function renderEquipment(ov: Overview) {
   const set = shownSet ?? ov.weaponSet;
   const bySlot = new Map<string, GearSlot>(ov.gear.map((g) => [g.slot, g]));
   $('doll').replaceChildren(
     ...DOLL.map(([slot, area, label]) => {
       const name = slot.startsWith('Weapon') && set === 2 ? `${slot} Swap` : slot;
-      const cell = itemCell(bySlot.get(name)?.item ?? null, name, icons, label);
+      const cell = itemCell(bySlot.get(name)?.item ?? null, name, label);
       cell.style.gridArea = area;
       return cell;
     }),
@@ -205,12 +175,12 @@ function renderEquipment(ov: Overview, icons: ItemIcon[]) {
   const flasks = ov.gear.filter((g) => g.item && g.slot.startsWith('Flask'));
   const charms = ov.gear.filter((g) => g.item && g.slot.startsWith('Charm'));
   const belt: HTMLElement[] = flasks.map((g) => {
-    const c = itemCell(g.item, g.slot, icons, '');
+    const c = itemCell(g.item, g.slot, '');
     c.classList.add('tall');
     return c;
   });
   if (flasks.length && charms.length) belt.push(el('span', 'gap'));
-  belt.push(...charms.map((g) => itemCell(g.item, g.slot, icons, '')));
+  belt.push(...charms.map((g) => itemCell(g.item, g.slot, '')));
   $('belt-items').replaceChildren(...belt);
 
   $('jewels-wrap').hidden = ov.jewels.length === 0;
@@ -218,7 +188,7 @@ function renderEquipment(ov: Overview, icons: ItemIcon[]) {
     ...ov.jewels.map((j) => {
       const text = el('div', 'jewel-text', el('b', rarityCls(j.item), j.item.title ?? j.item.base), j.item.title && el('span', '', j.item.base));
       // Without a picture the name alone is clearer than a tiny name tile.
-      const pic = iconFor(j.item, j.slot, icons) ? itemCell(j.item, j.slot, icons, '') : null;
+      const pic = iconFor(j.item) ? itemCell(j.item, j.slot, '') : null;
       const row = el('div', 'jewel', pic, text);
       attachTooltip(row, j.item);
       return row;
@@ -529,7 +499,7 @@ function render(v: BuildView) {
   renderUpgradeSlots(v);
   if (ov) {
     renderHeader(v, ov);
-    renderEquipment(ov, v.build?.icons ?? []);
+    renderEquipment(ov);
     renderStats(ov);
     renderGemGroups(ov);
     renderPassives(ov);
@@ -726,7 +696,7 @@ $<HTMLButtonElement>('ninja-refresh').addEventListener('click', (e) => void refr
 for (const b of document.querySelectorAll<HTMLButtonElement>('#set-toggle button')) {
   b.addEventListener('click', () => {
     shownSet = Number(b.dataset.set);
-    if (current?.overview) renderEquipment(current.overview, current.build?.icons ?? []);
+    if (current?.overview) renderEquipment(current.overview);
   });
 }
 
@@ -791,7 +761,7 @@ function thumb(item: ItemInfo | null, url: string | undefined): HTMLElement {
 const gearItem = (slot: string) => current?.overview?.gear.find((g) => g.slot === slot)?.item ?? null;
 const gearThumb = (slot: string) => {
   const item = gearItem(slot);
-  return thumb(item, item ? iconFor(item, slot, current?.build?.icons ?? []) : undefined);
+  return thumb(item, item ? iconFor(item) : undefined);
 };
 
 function renderUpgradeSlots(v: BuildView) {

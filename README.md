@@ -168,8 +168,8 @@ The character page is laid out like a character profile on poe.ninja:
 
 - **Header:** league, character, level and class, account, when poe.ninja last fetched the character, buttons to
   copy the build code for Path of Building, paste a code or refresh.
-- **Equipment** in the in-game arrangement with item pictures (from the poe.ninja profile; with a pasted code the
-  item names are shown instead), weapon set I/II toggle, flasks and charms, jewels. Hovering an item shows its
+- **Equipment** in the in-game arrangement with item pictures (read from the installed game; without the
+  Steam version of the game the item names are shown instead), weapon set I/II toggle, flasks and charms, jewels. Hovering an item shows its
   modifiers like the in-game tooltip.
 - **Stats column:** character (attributes, movement speed, rarity, charges), defensive (life, ES, mana, spirit,
   armour, evasion, deflection, resistances, effective HP, max hit per damage type), recovery (regen, leech,
@@ -183,19 +183,18 @@ The character page is laid out like a character profile on poe.ninja:
     Tree and Jewels*) and save with Ctrl+S. Choose the build once on the *Build source* page – the app watches the
     file and reloads it on every save. PoB keeps its own API access; the app only reads the saved file on this
     computer. The build folder is found automatically (`Documents\Path of Building (PoE2)\Builds` or the folder set
-    in PoB's options). PoB files contain no pictures: if a poe.ninja link is set, the item pictures come from that
-    profile (at most one request every 10 minutes) – by item name, and for rare/magic items also by base type, since
-    they look like their base. Uniques poe.ninja has not seen yet show their name.
+    in PoB's options).
   - **poe.ninja:** paste your character link (profile or builds page) once, then *Refresh* loads the latest state with one
     click. Requires a public profile; the state is as fresh as poe.ninja's last check, which is shown.
   - **Path of Building code:** *Paste build code* reads the clipboard once, on click – works with private profiles.
 - Shows how old the loaded state is and suggests refreshing after three days.
 
 **Game rules:** one hotkey press sends exactly one copy command (Ctrl+Alt+C) to the game and reads the clipboard
-once; the previous clipboard content is restored. No memory reading, no automation, no game files touched. Otherwise
+once; the previous clipboard content is restored. No memory reading, no automation. The item pictures are
+read from the installed game's files (read-only; nothing is changed, copied or shipped with the app). Otherwise
 the clipboard is only read when you click *Paste build code*. PoB's OAuth client id is
-never used and no GGG API is called; the only connection to GGG is loading the item pictures from their public image
-CDN (web.poecdn.com), with the links poe.ninja provides.
+never used and no GGG API is called; the only connections to GGG are the trade searches you start on the *Upgrades*
+page and the pictures of the items found (web.poecdn.com).
 
 ## Running from source
 
@@ -242,6 +241,8 @@ src/engine/bridge.lua        Lua side: boots PoB headless; commands "load", "ove
 src/main/                    Electron main process: window, storage, engine client, poe.ninja refresh, PoB build
                              files (pobfile.ts: find, list, read, watch), hotkey, overlay window
 src/main/upgradesearch.ts    Upgrade search flow (PoB weights → trade search → fetch → PoB → ranking)
+src/main/gamepictures.ts     Item pictures: finds the game (gamedir.ts), starts the reader, keeps the pictures in memory
+src/icons/                   Reader process for the item pictures: game bundles → item tables → picture → PNG
 src/shared/                  Build code decoding, poe.ninja lookup, verdict and warnings, target build and fit
                              (targets.ts), trade listing → PoB item text (tradeitem.ts), upgrade search query and
                              ranking (upgrades.ts), types
@@ -277,4 +278,7 @@ Settings and the last build are stored in `%APPDATA%\PoE2 Build Companion\compan
 ## License
 
 MIT for this project's code. Path of Building is MIT-licensed (see `vendor/PathOfBuilding-PoE2/LICENSE.md`).
+The app also ships [`ooz-wasm`](https://github.com/SnosMe/ooz-wasm) (GPL-3.0-or-later) as a separate, unchanged
+package; only the picture reader uses it (license text: `resources/licenses/ooz-wasm.txt`). The bundle reader is from
+[`pathofexile-dat`](https://github.com/SnosMe/poe-dat-viewer) (MIT).
 Game data contained in PoB belongs to Grinding Gear Games.

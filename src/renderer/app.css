@@ -140,7 +140,7 @@ h3 { margin: 0 0 8px; font: 600 11px var(--font-display); letter-spacing: .1em; 
   padding: 6px 0 4px;
 }
 .cell {
-  position: relative; display: grid; place-items: center; min-width: 0; min-height: 0;
+  position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; min-width: 0; min-height: 0;
   border-radius: 6px; border: 1px solid var(--line);
   background: radial-gradient(circle at 50% 40%, #1d1912, #121009);
   cursor: default; overflow: hidden;
