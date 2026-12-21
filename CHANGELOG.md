@@ -8,6 +8,8 @@
 - poe.ninja answered with error 403: the app asked an address that poe.ninja no longer allows for programs. It now uses
   only the public address of the build code. *Connect* loads the build at once; *Refresh* opens your page and loads the
   build when poe.ninja has a new state.
+- Item check: below a narrow item, the links and the button in the bottom row no longer overlap. They become smaller with
+  the box, or take two rows.
 
 **Added**
 - Right-click menu with Cut, Copy and Paste in the text boxes for the links and the font file.

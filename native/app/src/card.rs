@@ -757,8 +757,8 @@ fn fit(ui: &mut Ui, f: &Fit, full: bool, s: &Style) {
     }
 }
 
-fn link(ui: &mut Ui, text: &str, color: Color32) -> egui::Response {
-    let g = ui.painter().layout_no_wrap(text.into(), game(TEXT - 0.5), color);
+fn link(ui: &mut Ui, text: &str, size: f32, color: Color32) -> egui::Response {
+    let g = ui.painter().layout_no_wrap(text.into(), game(size), color);
     let (rect, r) = ui.allocate_exact_size(g.size(), Sense::click());
     let color = if r.hovered() { lighter(color, 0.4) } else { color };
     ui.painter().galley_with_override_text_color(rect.min, g, color);
@@ -766,37 +766,81 @@ fn link(ui: &mut Ui, text: &str, color: Color32) -> egui::Response {
     r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// Sizes of the bottom row: the scale of the links and of the button (1 = full size), and whether the links
+/// have their own row. All widths are at full size.
+fn row_scale(links: f32, button: f32, gap: f32, room: f32) -> (f32, f32, bool) {
+    const SMALLEST: f32 = 0.8;
+    let one = room / (links + gap + button);
+    if one >= SMALLEST {
+        return (one.min(1.0), one.min(1.0), false);
+    }
+    ((room / links).min(1.0), (room / button).min(1.0), true)
+}
+
 fn buttons(ui: &mut Ui, c: &Check, v: &SlotVerdict, first: bool, s: &Style, actions: &mut Vec<Action>) {
+    const LINK: f32 = TEXT - 0.5;
+    const BUTTON: f32 = 12.5;
+    const GAP: f32 = 18.0;
     if let (true, Some(n)) = (first, &c.search_note) {
         centered(ui, &[(n.clone(), s.muted)], TEXT - 1.0);
     }
+    let mut links = Vec::new();
+    if first {
+        if c.search_note.is_none() && logic::upgrades::UPGRADE_SLOTS.contains(&v.slot.as_str()) {
+            links.push((format!("Find better {} ↗", slot_name(&v.slot)), s.name, Action::Search(v.slot.clone())));
+        }
+        links.push(("Open character".into(), s.muted, Action::OpenApp));
+    }
+    let equipped = c.equipped.as_deref() == Some(&v.slot);
+    let label = match (equipped, c.equipping) {
+        (true, _) => "✔ Equipped in your build",
+        (_, true) => "Equipping…",
+        _ => "Equip in my build",
+    };
+    let wide = |text: &str, font| ui.painter().layout_no_wrap(text.into(), font, s.muted).size().x;
+    let button = if equipped { wide(label, game(TEXT)) } else { wide(label, crate::theme::bold(BUTTON)) + BUTTON * 0.95 * 2.0 };
+    let all = links.iter().map(|l| wide(&l.0, game(LINK))).sum::<f32>() + GAP * links.len().saturating_sub(1) as f32;
+    // Two units less: rounded sizes must not touch.
+    let (k, b, two_rows) = row_scale(all, button, if links.is_empty() { 0.0 } else { GAP }, ui.available_width() - 2.0);
+    let mut show_links = |ui: &mut Ui| {
+        ui.spacing_mut().item_spacing.x = GAP * k;
+        for (text, color, action) in links.drain(..) {
+            if link(ui, &text, LINK * k, color).clicked() {
+                actions.push(action);
+            }
+        }
+    };
+    if two_rows {
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), 21.0), Layout::left_to_right(Align::Center), &mut show_links);
+    }
+    let mut equip = false;
     ui.allocate_ui_with_layout(vec2(ui.available_width(), 27.0), Layout::right_to_left(Align::Center), |ui| {
-        if c.equipped.as_deref() == Some(&v.slot) {
-            ui.label(egui::RichText::new("✔ Equipped in your build").font(game(TEXT)).color(s.up));
+        if equipped {
+            ui.label(egui::RichText::new(label).font(game(TEXT * b)).color(s.up));
         } else {
-            let label = if c.equipping { "Equipping…" } else { "Equip in my build" };
-            if ui.add_enabled_ui(!c.equipping, |ui| btn(ui, s.t, label, if first { Kind::Primary } else { Kind::Normal }, 12.5)).inner.clicked() {
-                actions.push(Action::Equip(v.slot.clone()));
-            }
+            equip = ui.add_enabled_ui(!c.equipping, |ui| btn(ui, s.t, label, if first { Kind::Primary } else { Kind::Normal }, BUTTON * b)).inner.clicked();
         }
-        if !first {
-            return;
+        if !two_rows {
+            ui.with_layout(Layout::left_to_right(Align::Center), show_links);
         }
-        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 18.0;
-            if c.search_note.is_none() && logic::upgrades::UPGRADE_SLOTS.contains(&v.slot.as_str()) && link(ui, &format!("Find better {} ↗", slot_name(&v.slot)), s.name).clicked() {
-                actions.push(Action::Search(v.slot.clone()));
-            }
-            if link(ui, "Open character", s.muted).clicked() {
-                actions.push(Action::OpenApp);
-            }
-        });
     });
+    if equip {
+        actions.push(Action::Equip(v.slot.clone()));
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bottom_row_becomes_smaller_but_never_larger() {
+        assert_eq!(row_scale(200.0, 100.0, 20.0, 500.0), (1.0, 1.0, false));
+        assert_eq!(row_scale(200.0, 100.0, 20.0, 288.0), (0.9, 0.9, false));
+        // Too small to read in one row: the links get their own row.
+        assert_eq!(row_scale(200.0, 100.0, 20.0, 240.0), (1.0, 1.0, true));
+        assert_eq!(row_scale(300.0, 100.0, 20.0, 270.0), (0.9, 1.0, true));
+    }
 
     fn card(rows: &[Option<f32>]) -> Card {
         Card { rect: Rect::from_min_max(pos2(100.0, 0.0), pos2(500.0, 400.0)), rows: rows.to_vec(), properties: Vec::new(), bars: Vec::new(), row: 20.0, head: 50.0 }

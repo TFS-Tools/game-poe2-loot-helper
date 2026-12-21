@@ -203,10 +203,43 @@ fn pages_and_buttons() {
     screen.frame(vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
     screen.settle();
     assert!(screen.has("Change"));
-
-
     assert!(!screen.has("Something went wrong"));
+    bottom_row_fits(&core);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The links and the button below an item never overlap, also below a narrow item.
+fn bottom_row_fits(core: &Arc<Core>) {
+    use crate::{card, core::Content};
+    let item = "Item Class: Helmets\nRarity: Rare\nDread Horn\nLavish Crown\n--------\nArmour: 241\n--------\nItem Level: 59\n--------\n+90 to Armour\n+60 to maximum Life";
+    core.item_check(Some(item.into()));
+    until("the item check", || matches!(&*core.content.lock().unwrap(), Some(Content::Check(c)) if c.text == item && !c.effects.pending));
+    let content = core.content.lock().unwrap().clone().unwrap();
+    let theme = core.state().theme.clone();
+    let ctx = egui::Context::default();
+    theme.apply(&ctx);
+    ctx.set_fonts(theme.fonts(None));
+    let mut raster = Raster::default();
+    for width in [200.0, 300.0, 340.0, 380.0, 420.0, 520.0] {
+        let rect = Rect::from_min_size(egui::pos2(500.0, 100.0), vec2(width, 200.0));
+        let spot = card::Spot::Card(card::Card { rect, rows: vec![None; 2], properties: vec![None], bars: vec![], row: 20.0, head: 50.0 });
+        let mut height = 300.0;
+        let picture = crate::overlay::render(&ctx, &mut raster, &content, &theme, None, &spot, 1.0, (1280.0, 1000.0), &mut height, vec![]);
+        if let Some(dir) = std::env::var_os("LOOT_HELPER_SHOTS") {
+            std::fs::write(PathBuf::from(dir).join(format!("row-{width}.bmp")), bmp(&picture.bgra, picture.width, picture.height)).unwrap();
+        }
+        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 1000.0))), ..Default::default() };
+        let mut parts = Vec::new();
+        let out = ctx.run_ui(input, |ui| parts = card::show(ui, &content, &theme, None, &spot, &mut height).parts);
+        let mut texts = Vec::new();
+        out.shapes.iter().for_each(|s| collect(&s.shape, s.clip_rect, &mut texts));
+        let row: Vec<_> = ["Find better", "Open character", "Equip in my build"].map(|t| texts.iter().find(|(text, _)| text.starts_with(t)).unwrap_or_else(|| panic!("{t}, {width}")).1).to_vec();
+        let whole = parts.last().unwrap();
+        for (i, a) in row.iter().enumerate() {
+            assert!(whole.contains_rect(*a), "{width}: {a:?} is outside of {whole:?}");
+            assert!(row[i + 1..].iter().all(|b| !a.expand(3.0).intersects(*b)), "{width}: {row:?}");
+        }
+    }
 }
 
 /// One real upgrade search on the trade site, for one slot: cargo test -p loot-helper live -- --ignored
