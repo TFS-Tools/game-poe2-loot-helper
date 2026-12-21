@@ -6,26 +6,26 @@ $root = Split-Path $PSScriptRoot
 $native = "$root\native"
 $release = "$root\release"
 $version = [regex]::Match((Get-Content "$native\Cargo.toml" -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
-$name = "PoE2-Build-Companion-$version"
+$name = "PoE2-Loot-Helper-$version"
 
 # LuaJIT's build script does not work while this variable is set.
 Remove-Item Env:NoDefaultCurrentDirectoryInExePath -ErrorAction SilentlyContinue
 function Invoke-Build([string[]]$features) {
     # cargo writes its progress to the error stream; that is not an error.
     $ErrorActionPreference = 'Continue'
-    & cargo build --release --locked -p companion --manifest-path "$native\Cargo.toml" @features
+    & cargo build --release --locked -p loot-helper --manifest-path "$native\Cargo.toml" @features
     if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
 }
 New-Item -ItemType Directory -Force $release | Out-Null
 
 Invoke-Build '--features', 'portable'
-Copy-Item "$native\target\release\companion.exe" "$release\$name.exe" -Force
+Copy-Item "$native\target\release\loot-helper.exe" "$release\$name.exe" -Force
 
 Invoke-Build
 $folder = "$release\$name"
 if (Test-Path $folder) { Remove-Item $folder -Recurse -Force }
 New-Item -ItemType Directory "$folder\pob" | Out-Null
-Copy-Item "$native\target\release\companion.exe" "$folder\PoE2 Build Companion.exe"
+Copy-Item "$native\target\release\loot-helper.exe" "$folder\PoE2 Loot Helper.exe"
 Copy-Item "$root\LICENSE" "$folder\LICENSE.txt"
 Copy-Item "$native\app\licenses.txt" $folder
 

@@ -10,7 +10,7 @@ target = "x86_64-pc-windows-msvc"
 
 meta = json.loads(subprocess.run(["cargo", "metadata", "--format-version", "1", "--filter-platform", target], cwd=native, capture_output=True, check=True).stdout)
 folders = {(p["name"], p["version"]): (pathlib.Path(p["manifest_path"]).parent, p["license"], p["source"]) for p in meta["packages"]}
-tree = subprocess.run(["cargo", "tree", "-p", "companion", "-e", "normal", "--prefix", "none", "--target", target], cwd=native, capture_output=True, check=True, text=True).stdout
+tree = subprocess.run(["cargo", "tree", "-p", "loot-helper", "-e", "normal", "--prefix", "none", "--target", target], cwd=native, capture_output=True, check=True, text=True).stdout
 
 texts = {}  # licence text -> names; many libraries share one text
 missing = []
@@ -30,7 +30,7 @@ for line in sorted(set(tree.splitlines())):
     for f in (mit if mit and " AND " not in (licence or "") else files):
         texts.setdefault(f.read_text("utf-8", "replace").strip(), set()).add(name)
 
-out = ["PoE2 Build Companion uses the work of these projects. Thank you!", ""]
+out = ["PoE2 Loot Helper uses the work of these projects. Thank you!", ""]
 own = {
     "Path of Building (PoE2) and the libraries it contains": root / "vendor/PathOfBuilding-PoE2/LICENSE.md",
     "pathofexile-dat: how the game's files are read": root / "native/pictures/pathofexile-dat.txt",

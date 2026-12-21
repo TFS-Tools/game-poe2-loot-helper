@@ -1,7 +1,7 @@
 //! Web requests. Everything that goes online uses this trait, so tests run without a network.
 use std::{io::Read, time::Duration};
 
-pub const USER_AGENT: &str = concat!("poe2-build-companion/", env!("CARGO_PKG_VERSION"));
+pub const USER_AGENT: &str = concat!("poe2-loot-helper/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Clone, Debug, Default)]
 pub struct Request {

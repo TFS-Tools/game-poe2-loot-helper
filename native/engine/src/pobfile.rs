@@ -154,7 +154,7 @@ mod tests {
     const BUILD: &str = "<?xml version=\"1.0\"?>\n<PathOfBuilding2>\n\t<Build level=\"92\" className=\"Ranger\" ascendClassName=\"Deadeye\">\n\t</Build>\n</PathOfBuilding2>\n";
 
     fn folder(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("companion-test-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("loot-helper-test-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d

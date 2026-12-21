@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 const GAME: &str = "Path of Exile 2";
 
 /// The installed game, from the places the launchers register it: Steam (all libraries), GGG's own
-/// launcher, Epic, and the Windows list of installed programs. COMPANION_GAME_DIR overrides the search.
+/// launcher, Epic, and the Windows list of installed programs. LOOT_HELPER_GAME_DIR overrides the search.
 pub fn find_game_dir() -> Option<PathBuf> {
-    if let Some(own) = std::env::var_os("COMPANION_GAME_DIR").filter(|d| !d.is_empty()) {
+    if let Some(own) = std::env::var_os("LOOT_HELPER_GAME_DIR").filter(|d| !d.is_empty()) {
         return Some(PathBuf::from(own)).filter(|d| is_game(d));
     }
     let data = std::env::var_os("ProgramData").unwrap_or_else(|| "C:\\ProgramData".into());

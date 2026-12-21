@@ -112,7 +112,7 @@ pub fn call<S>(id: Value, tool: &Tool<S>, args: &Value, state: &mut S) -> Value 
 mod tests {
     use super::*;
 
-    const INFO: ServerInfo = ServerInfo { name: "poe2-build-companion", version: "1.2.3", instructions: Some("Read-only.") };
+    const INFO: ServerInfo = ServerInfo { name: "poe2-loot-helper", version: "1.2.3", instructions: Some("Read-only.") };
 
     fn tools() -> Vec<Tool<()>> {
         let echo = |name, input_schema, writes, run| Tool { name, title: "Echo", description: "Returns its input", input_schema, writes, run };
@@ -141,7 +141,7 @@ mod tests {
         let r = ask(json!({"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "test"}}}));
         assert_eq!((&r["id"], &r["result"]["protocolVersion"]), (&json!(1), &json!("2025-03-26")));
         assert_eq!(r["result"]["capabilities"], json!({"tools": {"listChanged": false}}));
-        assert_eq!(r["result"]["serverInfo"], json!({"name": "poe2-build-companion", "version": "1.2.3"}));
+        assert_eq!(r["result"]["serverInfo"], json!({"name": "poe2-loot-helper", "version": "1.2.3"}));
         assert_eq!(r["result"]["instructions"], "Read-only.");
         assert_eq!(ask(json!({"id": 2, "method": "initialize", "params": {}}))["result"]["protocolVersion"], PROTOCOL_VERSION);
     }

@@ -657,7 +657,7 @@ function handlers.whatIf(req)
 	local before = pickStats(build.calcsTab.mainOutput)
 	local after = before
 	if #lines > 0 then
-		local block = { title = "Build Companion what-if", enabled = true, text = table.concat(lines, "\n") }
+		local block = { title = "Loot Helper what-if", enabled = true, text = table.concat(lines, "\n") }
 		table.insert(set.customModsList, block)
 		local ok, err = pcall(function()
 			configTab:BuildModList()

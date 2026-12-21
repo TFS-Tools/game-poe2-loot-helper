@@ -201,7 +201,7 @@ pub fn start(core: Arc<Core>) -> Handle {
 }
 
 unsafe fn create_window() -> HWND {
-    let class = win::wide("PoE2CompanionOverlay");
+    let class = win::wide("PoE2LootHelperOverlay");
     let instance = GetModuleHandleW(null_mut());
     let mut wc: WNDCLASSW = std::mem::zeroed();
     wc.lpfnWndProc = Some(on_message);
@@ -209,7 +209,7 @@ unsafe fn create_window() -> HWND {
     wc.lpszClassName = class.as_ptr();
     wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW);
     RegisterClassW(&wc);
-    let title = win::wide("PoE2 Build Companion – item check");
+    let title = win::wide("PoE2 Loot Helper – item check");
     CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class.as_ptr(), title.as_ptr(), WS_POPUP, 0, 0, 10, 10, null_mut(), null_mut(), instance, null_mut())
 }
 
@@ -355,7 +355,7 @@ impl Overlay {
 
     fn stays(&self) -> bool {
         // Tests look at the overlay while the real mouse is somewhere else.
-        self.core.state().stored.settings.overlay_stays || std::env::var_os("COMPANION_TEST").is_some()
+        self.core.state().stored.settings.overlay_stays || std::env::var_os("LOOT_HELPER_TEST").is_some()
     }
 
     // ---------- The game's item card ----------
@@ -527,7 +527,7 @@ impl Overlay {
 
     /// While the mouse is on the item, a box above it must not take the mouse from the game.
     fn set_through(&mut self, on: bool) {
-        let on = on && std::env::var_os("COMPANION_TEST").is_none();
+        let on = on && std::env::var_os("LOOT_HELPER_TEST").is_none();
         if self.through != on {
             self.through = on;
             unsafe {

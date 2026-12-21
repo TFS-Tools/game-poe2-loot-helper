@@ -46,9 +46,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           v="${GITHUB_REF_NAME#v}"
-          exe="release/PoE2-Build-Companion-$v.exe"
-          zip="release/PoE2-Build-Companion-$v.zip"
-          source="release/PoE2-Build-Companion-$v-source.zip"
+          exe="release/PoE2-Loot-Helper-$v.exe"
+          zip="release/PoE2-Loot-Helper-$v.zip"
+          source="release/PoE2-Loot-Helper-$v-source.zip"
           # The part of this version in the changelog.
           changes=$(tr -d '\r' < CHANGELOG.md | awk -v head="## $v" '$0 == head { on = 1; next } /^## / { on = 0 } on')
           [ -n "$changes" ] || { echo "::error::No changes for $v in CHANGELOG.md"; exit 1; }
@@ -60,9 +60,9 @@ jobs:
 
           | File | |
           |---|---|
-          | **PoE2-Build-Companion-$v.exe** | Portable: one file with everything inside. |
-          | PoE2-Build-Companion-$v.zip | A folder with normal files. |
-          | PoE2-Build-Companion-$v-source.zip | The source files, with Path of Building. |
+          | **PoE2-Loot-Helper-$v.exe** | Portable: one file with everything inside. |
+          | PoE2-Loot-Helper-$v.zip | A folder with normal files. |
+          | PoE2-Loot-Helper-$v-source.zip | The source files, with Path of Building. |
 
           ## What's new
           $changes
@@ -79,5 +79,5 @@ jobs:
           - source: \`$(sha256sum "$source" | cut -d' ' -f1)\`
 
           EOF
-          gh release create "$GITHUB_REF_NAME" --draft --title "PoE2 Build Companion $v" \
+          gh release create "$GITHUB_REF_NAME" --draft --title "PoE2 Loot Helper $v" \
             --notes-file notes.md "$exe" "$zip" "$source"

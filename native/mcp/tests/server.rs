@@ -43,9 +43,9 @@ impl Client {
 
 #[test]
 fn an_ai_program_reads_and_changes_the_build() {
-    let dir = std::env::temp_dir().join(format!("companion-test-mcp-loop-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("loot-helper-test-mcp-loop-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
-    std::env::set_var("COMPANION_DATA", &dir);
+    std::env::set_var("LOOT_HELPER_DATA", &dir);
     let code = include_str!("../../fixtures/deadeye.code").trim();
     let state = |mcp: bool| json!({"build": {"code": code, "source": {"kind": "paste"}, "importedAt": "t"}, "settings": {"mcp": mcp, "hotkey": "Ctrl+Shift+F7"}});
     fs::write(store_file(), state(false).to_string()).unwrap();
@@ -56,7 +56,7 @@ fn an_ai_program_reads_and_changes_the_build() {
     let mut c = Client { to, from: BufReader::new(from), id: 0 };
 
     c.send("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}));
-    assert_eq!(c.receive()["result"]["serverInfo"]["name"], "poe2-build-companion");
+    assert_eq!(c.receive()["result"]["serverInfo"]["name"], "poe2-loot-helper");
     writeln!(c.to, "{}\n", json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).unwrap();
     c.send("tools/list", json!({}));
     assert_eq!(c.receive()["result"]["tools"].as_array().unwrap().len(), 14);

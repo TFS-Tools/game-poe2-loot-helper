@@ -28,7 +28,7 @@ use std::{
 };
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-const RELEASES: &str = "https://api.github.com/repos/TFS-Tools/game-poe2-loot-appraiser/releases/latest";
+const RELEASES: &str = "https://api.github.com/repos/TFS-Tools/game-poe2-loot-helper/releases/latest";
 /// poe.ninja's data counts as fresh for this long.
 const FRESH_MS: i64 = 5 * 60_000;
 const NINJA_LOOK_EVERY: Duration = Duration::from_secs(15);
@@ -146,15 +146,15 @@ pub struct Core {
 
 type Outcome = Result<Option<String>, String>;
 
-/// Writes to companion.log beside the settings; the file starts new with the program.
+/// Writes to loot-helper.log beside the settings; the file starts new with the program.
 pub fn log(text: &str) {
     static FILE: LazyLock<Mutex<Option<std::fs::File>>> = LazyLock::new(|| {
-        let file = store::data_dir().join("companion.log");
+        let file = store::data_dir().join("loot-helper.log");
         let _ = std::fs::create_dir_all(store::data_dir());
         Mutex::new(std::fs::File::create(file).ok())
     });
     if cfg!(debug_assertions) {
-        eprintln!("[companion] {text}");
+        eprintln!("[loot-helper] {text}");
     }
     if let Some(f) = FILE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         let _ = writeln!(f, "{} {text}", now_iso());
@@ -320,7 +320,7 @@ impl Core {
             thread::sleep(Duration::from_secs(1));
             core.look_at_files();
         });
-        if std::env::var_os("COMPANION_TEST").is_none() {
+        if std::env::var_os("LOOT_HELPER_TEST").is_none() {
             let core = self.clone();
             thread::spawn(move || {
                 thread::sleep(Duration::from_secs(3));
@@ -476,7 +476,7 @@ impl Core {
     }
 
     fn builds_dir() -> PathBuf {
-        std::env::var_os("COMPANION_POB_BUILDS").map(PathBuf::from).unwrap_or_else(|| pobfile::builds_dir(&win::documents()))
+        std::env::var_os("LOOT_HELPER_POB_BUILDS").map(PathBuf::from).unwrap_or_else(|| pobfile::builds_dir(&win::documents()))
     }
 
     pub fn list_files(self: &Arc<Self>) {
@@ -708,7 +708,7 @@ impl Core {
         }
         let state = self.state();
         let Some(ov) = &state.overview else {
-            return Err(Stop::Problem("No build loaded yet. Open the Build Companion and load your character first.".into()));
+            return Err(Stop::Problem("No build loaded yet. Open the Loot Helper and load your character first.".into()));
         };
         let (cmp, ms) = self.engine.compare(text).map_err(|e| {
             // Currency, gems, maps …: PoB has no item base for them.
@@ -998,6 +998,6 @@ fn clipboard_code() -> Result<String, String> {
 /// The entry for the settings of an AI program, and the command for Claude Code.
 pub fn mcp_setup() -> (String, String) {
     let exe = std::env::current_exe().unwrap_or_default().to_string_lossy().into_owned();
-    let entry = json!({"mcpServers": {"poe2-build-companion": {"command": exe, "args": ["--mcp"]}}});
-    (serde_json::to_string_pretty(&entry).unwrap_or_default(), format!("claude mcp add poe2-build-companion -- \"{exe}\" --mcp"))
+    let entry = json!({"mcpServers": {"poe2-loot-helper": {"command": exe, "args": ["--mcp"]}}});
+    (serde_json::to_string_pretty(&entry).unwrap_or_default(), format!("claude mcp add poe2-loot-helper -- \"{exe}\" --mcp"))
 }

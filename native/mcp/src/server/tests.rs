@@ -19,14 +19,14 @@ impl Data {
     fn new() -> Self {
         static ONE: Mutex<()> = Mutex::new(());
         let alone = ONE.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!("companion-test-mcp-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("loot-helper-test-mcp-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        std::env::set_var("COMPANION_DATA", &dir);
+        std::env::set_var("LOOT_HELPER_DATA", &dir);
         Data { dir, _alone: alone }
     }
 
-    /// Writes companion.json: AI connection on, with the build of the fixture.
+    /// Writes loot-helper.json: AI connection on, with the build of the fixture.
     fn with_build() -> Self {
         let d = Data::new();
         let source = json!({"kind": "ninja", "account": "A-1", "character": "Me", "league": "standard"});
@@ -128,7 +128,7 @@ fn answers_nothing_while_the_ai_connection_is_off() {
     }
     assert!(!store_file().exists());
     d.write(json!({"settings": {"mcp": true}}));
-    assert!(run(&mut offline(), "get_stats", json!({})).unwrap_err().starts_with("No build loaded in PoE2 Build Companion yet."));
+    assert!(run(&mut offline(), "get_stats", json!({})).unwrap_err().starts_with("No build loaded in PoE2 Loot Helper yet."));
 }
 
 #[test]

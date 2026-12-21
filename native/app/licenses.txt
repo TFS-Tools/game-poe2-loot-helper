@@ -1,4 +1,4 @@
-PoE2 Build Companion uses the work of these projects. Thank you!
+PoE2 Loot Helper uses the work of these projects. Thank you!
 
 ====================================================================================================
 Path of Building (PoE2) and the libraries it contains

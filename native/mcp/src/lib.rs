@@ -1,7 +1,7 @@
 //! Optional AI connection (MCP): an AI program on this computer (Claude Desktop, Claude Code, Codex CLI, ...)
 //! reads the player's build and lets Path of Building calculate items.
 //!
-//! The AI program starts it itself as `companion.exe --mcp`; the app does not need to be open. Only standard
+//! The AI program starts it itself as `loot-helper.exe --mcp`; the app does not need to be open. Only standard
 //! input and output, no network port. It never sends anything to the game, and it answers only while "AI
 //! connection" is on in the app's settings.
 mod prices;
@@ -21,10 +21,10 @@ use std::{
 };
 
 static INFO: ServerInfo = ServerInfo {
-    name: "poe2-build-companion",
+    name: "poe2-loot-helper",
     version: env!("CARGO_PKG_VERSION"),
     instructions: Some(
-        "Access to the player's Path of Exile 2 build from PoE2 Build Companion. All numbers are calculated by Path of Building. \
+        "Access to the player's Path of Exile 2 build from PoE2 Loot Helper. All numbers are calculated by Path of Building. \
          Only set_target_build, equip_item and use_build change something – and only in the app, never in the game. \
          Nothing is sent to the game or the trade site; buying stays manual. The first call starts Path of Building and takes a few seconds.",
     ),
@@ -34,7 +34,7 @@ static TOOLS: LazyLock<Vec<Tool<Server>>> = LazyLock::new(tools);
 
 /// Standard output belongs to the protocol, so messages go to standard error. The AI program may have closed it.
 pub(crate) fn log(text: &str) {
-    let _ = writeln!(std::io::stderr(), "[build-companion-mcp] {text}");
+    let _ = writeln!(std::io::stderr(), "[loot-helper-mcp] {text}");
 }
 
 /// The user's Documents folder, where Path of Building keeps its builds.

@@ -1,4 +1,4 @@
-# PoE2 Build Companion
+# PoE2 Loot Helper
 
 Desktop tool for Path of Exile 2 that knows your character and the build you follow, and answers one question
 for an item you just found: *is it better than what I wear, and does it fit my build?*
@@ -13,17 +13,18 @@ for an item you just found: *is it better than what I wear, and does it fit my b
 
 ## Download
 
-The files are on the [releases page](https://github.com/TFS-Tools/game-poe2-loot-appraiser/releases). Two versions, same
+The files are on the [releases page](https://github.com/TFS-Tools/game-poe2-loot-helper/releases). Two versions, same
 program:
 
 | File | |
 |---|---|
-| **`PoE2-Build-Companion-<version>.exe`** | Portable: one file with everything inside. It unpacks nothing. |
-| `PoE2-Build-Companion-<version>.zip` | A folder with normal files: the exe, Path of Building (`pob`) and the licences. |
-| `PoE2-Build-Companion-<version>-source.zip` | Only for developers: the source files, with Path of Building. |
+| **`PoE2-Loot-Helper-<version>.exe`** | Portable: one file with everything inside. It unpacks nothing. |
+| `PoE2-Loot-Helper-<version>.zip` | A folder with normal files: the exe, Path of Building (`pob`) and the licences. |
+| `PoE2-Loot-Helper-<version>-source.zip` | Only for developers: the source files, with Path of Building. |
 
 - Path of Building PoE2 is included – nothing else to install.
-- Your settings, your build and the look are in `%APPDATA%\PoE2 Build Companion`, on your computer only.
+- Your settings, your build and the look are in `%APPDATA%\PoE2 Loot Helper`, on your computer only. The data of
+  the app with its old name (PoE2 Build Companion) is taken over at the first start.
 - The exe is not signed: on first launch Windows shows "Windows protected your PC" → "More info" → "Run anyway".
 - The app asks github.com for the latest version at start and every 6 hours. It tells you about a new version and
   opens the download page; it never replaces itself.
@@ -248,26 +249,26 @@ page.
 Needs [Rust](https://rustup.rs) and the Visual Studio C++ build tools.
 
 ```powershell
-git clone https://github.com/TFS-Tools/game-poe2-loot-appraiser.git
-cd game-poe2-loot-appraiser
+git clone https://github.com/TFS-Tools/game-poe2-loot-helper.git
+cd game-poe2-loot-helper
 git submodule update --init --depth 1
 powershell -ExecutionPolicy Bypass -File scripts\dist.ps1
 ```
 
 This makes the portable exe, the folder version and the zip with the source files in `release`. The source zip from the
-releases page has Path of Building already; there, build with `cargo build --release -p companion --features portable` in
+releases page has Path of Building already; there, build with `cargo build --release -p loot-helper --features portable` in
 `native`. For development, in `native`:
 
 ```powershell
-cargo run -p companion
+cargo run -p loot-helper
 cargo test --workspace
-cargo test -p companion live -- --ignored   # one real search on the trade site
+cargo test -p loot-helper live -- --ignored   # one real search on the trade site
 ```
 
 If LuaJIT does not build, remove the environment variable `NoDefaultCurrentDirectoryInExePath` first
 (`scripts\dist.ps1` does this itself). After a change to the dependencies run `python scripts\licenses.py`.
 
-The tests never register the hotkey, never send keys and never touch your own data. With `COMPANION_SHOTS=<folder>`
+The tests never register the hotkey, never send keys and never touch your own data. With `LOOT_HELPER_SHOTS=<folder>`
 the page test also saves a picture of each page.
 
 GitHub Actions runs the tests for every push to `main` and every pull request. A tag `v<version>` (the version in

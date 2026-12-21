@@ -1,5 +1,5 @@
 //! Data shapes shared by the engine bridge, the logic and the window. JSON names are camelCase, as in
-//! bridge.lua and in companion.json.
+//! bridge.lua and in loot-helper.json.
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
@@ -441,7 +441,7 @@ pub struct Fit {
     pub missing: Vec<WantedStat>,
 }
 
-// ---------- Saved state (companion.json) ----------
+// ---------- Saved state (loot-helper.json) ----------
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]

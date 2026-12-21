@@ -159,7 +159,7 @@ impl App {
             icon(ui.painter(), r, Icon::Logo, t.accent());
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(RichText::new("Build Companion").font(bold(14.0)).color(t.text()));
+                ui.label(RichText::new("Loot Helper").font(bold(14.0)).color(t.text()));
                 ui.label(RichText::new("for Path of Exile 2").size(11.0).color(t.faint()));
             });
         });

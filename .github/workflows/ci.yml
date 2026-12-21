@@ -50,7 +50,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.build_exe
         uses: actions/upload-artifact@v4
         with:
-          name: build-companion-${{ github.sha }}
+          name: loot-helper-${{ github.sha }}
           path: |
             release/*.exe
             release/*.zip

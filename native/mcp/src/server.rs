@@ -1,5 +1,5 @@
 //! The tools: they read the app's saved state, load the build into Path of Building and answer with short JSON.
-//! Changes go into companion.json; a running app takes them over.
+//! Changes go into loot-helper.json; a running app takes them over.
 use crate::{
     log,
     prices::{self, PriceIndex, PriceMatch},
@@ -91,7 +91,7 @@ fn read_store() -> Option<Stored> {
 /// The saved state, only while the AI connection is on.
 fn enabled_store() -> Result<Stored, String> {
     read_store().filter(|s| s.settings.mcp).ok_or_else(|| {
-        "The AI connection is turned off. The player can turn it on in PoE2 Build Companion → AI connection (\"Allow AI assistants to read my build\").".into()
+        "The AI connection is turned off. The player can turn it on in PoE2 Loot Helper → AI connection (\"Allow AI assistants to read my build\").".into()
     })
 }
 
@@ -150,7 +150,7 @@ impl Server {
 
     /// The build as the app has it: the PoB file when there is one (always fresh), otherwise the stored code.
     fn current_build(&mut self) -> Result<&Loaded, String> {
-        let b = enabled_store()?.build.ok_or("No build loaded in PoE2 Build Companion yet. Open the app and load your character first.")?;
+        let b = enabled_store()?.build.ok_or("No build loaded in PoE2 Loot Helper yet. Open the app and load your character first.")?;
         let (xml, mut key, source) = match &b.source {
             BuildSource::File { path, name } if Path::new(path).exists() => {
                 let (xml, saved) = read_build_file(Path::new(path))?;
@@ -237,7 +237,7 @@ impl Server {
         }
         self.current_build()?;
         let last = fs::read_to_string(last_item_file()).ok().and_then(|t| serde_json::from_str::<Last>(&t).ok());
-        let last = last.ok_or("No item checked yet. In game, hover over an item and press the item check hotkey of PoE2 Build Companion.")?;
+        let last = last.ok_or("No item checked yet. In game, hover over an item and press the item check hotkey of PoE2 Loot Helper.")?;
         let mut answer = summary::comparison(&self.compare(&last.text)?);
         answer["checkedAt"] = last.at.into();
         Ok(answer)
@@ -447,7 +447,7 @@ pub fn tools() -> Vec<Tool<Server>> {
         tool(
             "get_character",
             "Character and gear",
-            "The player's Path of Exile 2 character as loaded in PoE2 Build Companion: class, ascendancy, level, main skill, every equipped item with its mods, jewels, skill gems and supports, ascendancy and keystone passives.",
+            "The player's Path of Exile 2 character as loaded in PoE2 Loot Helper: class, ascendancy, level, main skill, every equipped item with its mods, jewels, skill gems and supports, ascendancy and keystone passives.",
             json!({}),
             &[],
             |s, _| s.current_build().map(|b| summary::character(&b.overview, &b.source)),
@@ -473,7 +473,7 @@ pub fn tools() -> Vec<Tool<Server>> {
         tool(
             "get_target",
             "Target build and progress",
-            "The build the player follows (set in PoE2 Build Companion, e.g. from a guide) and, slot by slot, which of the target item's stats the player's worn item already has and which are missing. Returns null fields if no target is set.",
+            "The build the player follows (set in PoE2 Loot Helper, e.g. from a guide) and, slot by slot, which of the target item's stats the player's worn item already has and which are missing. Returns null fields if no target is set.",
             json!({}),
             &[],
             |s, _| s.get_target(),
@@ -481,7 +481,7 @@ pub fn tools() -> Vec<Tool<Server>> {
         writes(tool(
             "set_target_build",
             "Set the target build",
-            "Sets the build the player follows in PoE2 Build Companion – replaces the current target. Pass a Path of Building code, or a link: pobb.in, pastebin, a poe.ninja character, or a guide page that contains a PoB code. \
+            "Sets the build the player follows in PoE2 Loot Helper – replaces the current target. Pass a Path of Building code, or a link: pobb.in, pastebin, a poe.ninja character, or a guide page that contains a PoB code. \
              Pages behind bot checks (e.g. some guide sites) cannot be read – then ask the player for the PoB code. Ask the player before replacing an existing target.",
             json!({
                 "code_or_link": {"type": "string", "description": "A Path of Building (PoE2) code, or a link to one."},
@@ -534,7 +534,7 @@ pub fn tools() -> Vec<Tool<Server>> {
         writes(tool(
             "equip_item",
             "Equip an item in the build",
-            "Puts an item into the build in PoE2 Build Companion (like its \"Equip in my build\"), so further questions use it – e.g. to try several upgrades one after another. Only the app's copy changes, not the game or the PoB file; the next import or \"Reset\" in the app undoes it. Ask the player first.",
+            "Puts an item into the build in PoE2 Loot Helper (like its \"Equip in my build\"), so further questions use it – e.g. to try several upgrades one after another. Only the app's copy changes, not the game or the PoB file; the next import or \"Reset\" in the app undoes it. Ask the player first.",
             json!({"item_text": item, "slot": {"type": "string", "description": "Slot, e.g. \"Ring 2\". Needed when the item fits more than one slot."}}),
             &["item_text"],
             Server::equip_item,
@@ -542,7 +542,7 @@ pub fn tools() -> Vec<Tool<Server>> {
         tool(
             "list_builds",
             "Saved PoB builds",
-            "The builds saved in Path of Building 2 on this computer (name, class, level, last saved) and which one PoE2 Build Companion uses.",
+            "The builds saved in Path of Building 2 on this computer (name, class, level, last saved) and which one PoE2 Loot Helper uses.",
             json!({}),
             &[],
             |_, _| list_builds(),
@@ -550,7 +550,7 @@ pub fn tools() -> Vec<Tool<Server>> {
         writes(tool(
             "use_build",
             "Switch to another saved build",
-            "Makes PoE2 Build Companion use another build saved in Path of Building 2 (see list_builds) – e.g. a bossing setup. Every save in PoB then reloads it. Ask the player first.",
+            "Makes PoE2 Loot Helper use another build saved in Path of Building 2 (see list_builds) – e.g. a bossing setup. Every save in PoB then reloads it. Ask the player first.",
             json!({"name": {"type": "string", "description": "Build name as list_builds shows it."}}),
             &["name"],
             Server::use_build,

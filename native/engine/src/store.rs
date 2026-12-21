@@ -1,4 +1,4 @@
-//! Saved state: companion.json in %APPDATA%\PoE2 Build Companion.
+//! Saved state: loot-helper.json in %APPDATA%\PoE2 Loot Helper.
 //! The AI connection (a second process) writes the same file; the app takes such changes over.
 use base::{
     buildcode::normalize_build_code,
@@ -7,7 +7,7 @@ use base::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::{fs, path::PathBuf};
+use std::{fs, path::{Path, PathBuf}};
 
 pub const MAX_ITEM_TEXT: usize = 20_000;
 pub const MAX_EQUIPS: usize = 30;
@@ -75,16 +75,37 @@ pub struct Stored {
     pub settings: Settings,
 }
 
-/// %APPDATA%\PoE2 Build Companion; tests use COMPANION_DATA.
+/// %APPDATA%\PoE2 Loot Helper; tests use LOOT_HELPER_DATA.
 pub fn data_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("COMPANION_DATA") {
+    if let Some(d) = std::env::var_os("LOOT_HELPER_DATA") {
         return d.into();
     }
-    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("PoE2 Build Companion")
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("PoE2 Loot Helper")
 }
 
 pub fn store_file() -> PathBuf {
-    data_dir().join("companion.json")
+    data_dir().join("loot-helper.json")
+}
+
+/// The app had another name up to version 0.2.6: takes over the data from its folder, which stays as it is.
+pub fn take_over_old_data() {
+    if let Some(data) = std::env::var_os("APPDATA").filter(|_| std::env::var_os("LOOT_HELPER_DATA").is_none()) {
+        copy_old_data(&Path::new(&data).join("PoE2 Build Companion"), &data_dir());
+    }
+}
+
+fn copy_old_data(old: &Path, new: &Path) {
+    if new.join("loot-helper.json").exists() || !old.join("companion.json").is_file() || std::fs::create_dir_all(new).is_err() {
+        return;
+    }
+    // The settings come last: if something stops the copy, the next start tries it again.
+    for (from, to) in [("theme.json", "theme.json"), ("last-item.json", "last-item.json"), ("companion.json", "loot-helper.json")] {
+        // An unfinished copy must not look like the settings.
+        let part = new.join(format!("{to}.part"));
+        if old.join(from).is_file() && std::fs::copy(old.join(from), &part).is_ok() {
+            let _ = std::fs::rename(&part, new.join(to));
+        }
+    }
 }
 
 /// The item of the last check, for the AI connection.
@@ -159,7 +180,7 @@ fn clean_settings(v: Option<&Value>, valid_hotkey: impl Fn(&str) -> bool) -> Set
 }
 
 impl Stored {
-    /// Reads the text of companion.json; damaged parts are left out.
+    /// Reads the text of loot-helper.json; damaged parts are left out.
     pub fn parse(text: &str, valid_hotkey: impl Fn(&str) -> bool) -> Option<Self> {
         let v: Value = serde_json::from_str(text).ok()?;
         Some(Stored { build: clean_build(v.get("build")), target: clean_target(v.get("target")), settings: clean_settings(v.get("settings"), valid_hotkey) })
@@ -193,6 +214,26 @@ mod tests {
     }
     fn code() -> String {
         "A".repeat(120)
+    }
+
+    #[test]
+    fn takes_over_the_data_of_the_app_with_its_old_name_once() {
+        let dir = std::env::temp_dir().join(format!("loot-helper-test-old-{}", std::process::id()));
+        let (old, new) = (dir.join("old"), dir.join("new"));
+        std::fs::create_dir_all(&old).unwrap();
+        copy_old_data(&old, &new);
+        assert!(!new.exists());
+        std::fs::write(old.join("companion.json"), "1").unwrap();
+        std::fs::write(old.join("theme.json"), "look").unwrap();
+        copy_old_data(&old, &new);
+        let read = |p: PathBuf| std::fs::read_to_string(p).unwrap();
+        assert_eq!((read(new.join("loot-helper.json")), read(new.join("theme.json"))), ("1".into(), "look".into()));
+        // The new data stays, and so does the old folder.
+        std::fs::write(new.join("loot-helper.json"), "2").unwrap();
+        copy_old_data(&old, &new);
+        assert_eq!((read(new.join("loot-helper.json")), read(old.join("companion.json"))), ("2".into(), "1".into()));
+        assert_eq!(std::fs::read_dir(&new).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

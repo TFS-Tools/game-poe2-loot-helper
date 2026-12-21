@@ -1,11 +1,15 @@
 # Changelog
 
-## 0.2.6
+## 0.2.7
 
 **Changed**
-- New repository: [TFS-Tools/game-poe2-loot-appraiser](https://github.com/TFS-Tools/game-poe2-loot-appraiser). The app
-  looks for new versions there.
-- Each release has a zip with all source files, also those of Path of Building.
+- The app has a new name: **PoE2 Loot Helper** (before: PoE2 Build Companion). At the first start it copies your
+  settings, your build and the look from the old data folder. The old folder stays and can be deleted by hand.
+- The AI connection has the new name `poe2-loot-helper`: add the entry from the *AI connection* page to your AI program
+  again.
+- New repository: [TFS-Tools/game-poe2-loot-helper](https://github.com/TFS-Tools/game-poe2-loot-helper). The app looks
+  for new versions there.
+- Each release has a zip with the source files, also those of Path of Building that the app uses.
 - New screenshots.
 
 ## 0.2.5

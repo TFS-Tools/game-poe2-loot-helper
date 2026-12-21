@@ -1,4 +1,4 @@
-//! PoE2 Build Companion: is the item better for your build? Calculated by Path of Building.
+//! PoE2 Loot Helper: is the item better for your build? Calculated by Path of Building.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod card;
@@ -20,7 +20,7 @@ mod tests;
 use eframe::egui;
 use std::sync::Arc;
 
-pub const TITLE: &str = "PoE2 Build Companion";
+pub const TITLE: &str = "PoE2 Loot Helper";
 
 struct Window {
     app: ui::App,
@@ -41,11 +41,12 @@ impl eframe::App for Window {
 }
 
 fn main() {
+    engine::store::take_over_old_data();
     if std::env::args().any(|a| a == "--mcp") {
         return mcp::run(win::documents());
     }
     // Tests never use the global hotkey and never send keys.
-    let test = std::env::var_os("COMPANION_TEST").is_some();
+    let test = std::env::var_os("LOOT_HELPER_TEST").is_some();
     if !test && !win::first_instance(TITLE) {
         return;
     }

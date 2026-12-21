@@ -86,7 +86,7 @@ pub fn alt_down() -> bool {
 
 /// Waits until all keys of the hotkey are up, and a moment longer for the game to notice it.
 pub fn wait_for_release(hotkey: &str) {
-    if std::env::var_os("COMPANION_TEST").is_some() {
+    if std::env::var_os("LOOT_HELPER_TEST").is_some() {
         return;
     }
     let key = crate::hotkey::codes(hotkey).map_or(0, |(_, k)| k as u16);
@@ -161,7 +161,7 @@ pub fn focus_game() -> bool {
 /// Otherwise (an item copied by hand): reads the clipboard as it is.
 pub fn read_item_text(log: &dyn Fn(&str)) -> String {
     // Tests check the item in this file: no key goes to a game, and the clipboard stays as it is.
-    if let Some(file) = std::env::var_os("COMPANION_TEST_ITEM") {
+    if let Some(file) = std::env::var_os("LOOT_HELPER_TEST_ITEM") {
         return std::fs::read_to_string(file).unwrap_or_default();
     }
     let mut in_game = game_in_front();
@@ -218,14 +218,14 @@ pub fn screen_at(x: f32, y: f32) -> ([f32; 4], f32) {
 
 /// Place of the item the hotkey is about: the mouse.
 pub fn item_place() -> (f32, f32) {
-    let test = std::env::var("COMPANION_TEST_MOUSE").ok();
+    let test = std::env::var("LOOT_HELPER_TEST_MOUSE").ok();
     let place = test.as_deref().and_then(|t| t.split_once(',')).and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
     place.unwrap_or_else(cursor)
 }
 
 /// The picture of the game on the screen (left, top, width, height); without a game window the whole screen.
 pub fn game_area(at: (f32, f32)) -> [f32; 4] {
-    let title = std::env::var("COMPANION_TEST_GAME").unwrap_or(GAME_TITLE.into());
+    let title = std::env::var("LOOT_HELPER_TEST_GAME").unwrap_or(GAME_TITLE.into());
     unsafe {
         let w = FindWindowW(null_mut(), wide(&title).as_ptr());
         let mut size: RECT = std::mem::zeroed();
@@ -279,7 +279,7 @@ pub fn small_picture(area: [f32; 4], width: usize, height: usize) -> Option<Vec<
 pub fn open(target: &str) {
     let folder = std::path::Path::new(target).is_dir();
     // Never start a program: only https addresses and existing folders.
-    if !(target.starts_with("https://") || folder) || std::env::var_os("COMPANION_TEST").is_some() {
+    if !(target.starts_with("https://") || folder) || std::env::var_os("LOOT_HELPER_TEST").is_some() {
         return;
     }
     unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(target).as_ptr(), null_mut(), null_mut(), SW_SHOWNORMAL) };
@@ -299,13 +299,13 @@ pub fn documents() -> std::path::PathBuf {
 }
 
 pub fn error_box(text: &str) {
-    unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide("PoE2 Build Companion").as_ptr(), MB_ICONERROR) };
+    unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide("PoE2 Loot Helper").as_ptr(), MB_ICONERROR) };
 }
 
 /// False if the app already runs; then its window comes to the front.
 pub fn first_instance(title: &str) -> bool {
     unsafe {
-        let handle = CreateMutexW(null_mut(), 1, wide("PoE2BuildCompanionRunning").as_ptr());
+        let handle = CreateMutexW(null_mut(), 1, wide("PoE2LootHelperRunning").as_ptr());
         if GetLastError() != ERROR_ALREADY_EXISTS {
             return true; // kept until the process ends
         }

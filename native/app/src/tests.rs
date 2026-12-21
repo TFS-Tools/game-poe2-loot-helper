@@ -1,5 +1,5 @@
 //! Draws the pages in memory, with the real Path of Building, and clicks on them. No window, no network.
-//! With COMPANION_SHOTS=<folder> each picture is also saved there as a BMP file.
+//! With LOOT_HELPER_SHOTS=<folder> each picture is also saved there as a BMP file.
 use crate::{
     core::Core,
     raster::Raster,
@@ -75,7 +75,7 @@ impl Screen {
     }
 
     fn save(&mut self, name: &str) {
-        let Some(dir) = std::env::var_os("COMPANION_SHOTS") else { return };
+        let Some(dir) = std::env::var_os("LOOT_HELPER_SHOTS") else { return };
         let scale = 1.0;
         let (w, h) = (SIZE.x as usize, SIZE.y as usize);
         let shapes = self.ctx.tessellate(self.shapes.clone(), scale);
@@ -103,15 +103,15 @@ fn until(what: &str, mut ok: impl FnMut() -> bool) {
 
 /// A data folder of its own with the test build; never the user's.
 fn test_data() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("companion-app-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("loot-helper-app-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("builds")).unwrap();
-    std::env::set_var("COMPANION_TEST", "1");
-    std::env::set_var("COMPANION_DATA", &dir);
-    std::env::set_var("COMPANION_POB_BUILDS", dir.join("builds"));
+    std::env::set_var("LOOT_HELPER_TEST", "1");
+    std::env::set_var("LOOT_HELPER_DATA", &dir);
+    std::env::set_var("LOOT_HELPER_POB_BUILDS", dir.join("builds"));
     let code = include_str!("../../fixtures/deadeye.code").trim();
     let source = serde_json::json!({"kind": "ninja", "account": "Tester-1234", "league": "league", "character": "Tester"});
     let saved = serde_json::json!({"build": {"code": code, "source": source, "importedAt": base::util::now_iso()}, "settings": {"hotkey": "Alt+D"}});
-    std::fs::write(dir.join("companion.json"), saved.to_string()).unwrap();
+    std::fs::write(dir.join("loot-helper.json"), saved.to_string()).unwrap();
     std::fs::write(dir.join("builds/Guide.xml"), base::buildcode::decode_build_code(code).unwrap()).unwrap();
     dir
 }
@@ -157,7 +157,7 @@ fn pages_and_buttons() {
     screen.click("Boots");
     screen.click("Exalted");
     screen.save("upgrades");
-    let text = std::fs::read_to_string(dir.join("companion.json")).unwrap();
+    let text = std::fs::read_to_string(dir.join("loot-helper.json")).unwrap();
     let form = &serde_json::from_str::<serde_json::Value>(&text).unwrap()["settings"]["upgrades"];
     assert_eq!((form["slots"].clone(), form["currency"].clone()), (serde_json::json!(["Boots"]), serde_json::json!("exalted")));
 
@@ -189,7 +189,7 @@ fn pages_and_buttons() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// One real upgrade search on the trade site, for one slot: cargo test -p companion live -- --ignored
+/// One real upgrade search on the trade site, for one slot: cargo test -p loot-helper live -- --ignored
 #[test]
 #[ignore = "uses the network"]
 fn live_upgrade_search() {
@@ -212,11 +212,11 @@ fn live_upgrade_search() {
 }
 
 /// Draws the overlay into pictures of the game, without a window. Needs the installed game.
-/// COMPANION_GAME=<folder> with <name>.ppm (binary, a whole screen), <name>.txt (the item) and <name>.mouse ("x,y").
+/// LOOT_HELPER_GAME=<folder> with <name>.ppm (binary, a whole screen), <name>.txt (the item) and <name>.mouse ("x,y").
 #[test]
 #[ignore = "needs the installed game and pictures of it"]
 fn overlay_in_game_pictures() {
-    let dir = PathBuf::from(std::env::var_os("COMPANION_GAME").expect("COMPANION_GAME"));
+    let dir = PathBuf::from(std::env::var_os("LOOT_HELPER_GAME").expect("LOOT_HELPER_GAME"));
     test_data();
     let core = Core::new();
     core.start();
