@@ -80,6 +80,8 @@ pub struct ItemInfo {
     pub rarity: Rarity,
     #[serde(default)]
     pub corrupted: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub two_handed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quality: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

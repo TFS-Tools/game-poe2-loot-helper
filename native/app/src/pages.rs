@@ -11,7 +11,7 @@ use base::{
     util::{age_text, compact, fmt, is_stale, now_ms, short as tiny, signed_pct},
 };
 use eframe::egui::{
-    self, pos2, text::LayoutJob, vec2, Align, Align2, Color32, CursorIcon, FontId, Frame, Layout, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, TextFormat, TextWrapMode, Ui,
+    self, pos2, text::LayoutJob, vec2, Align, Align2, Color32, CursorIcon, FontId, Frame, Layout, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, TextFormat, TextWrapMode, TextureHandle, Ui,
 };
 use logic::upgrades::UPGRADE_SLOTS;
 
@@ -110,13 +110,25 @@ pub fn item_tip(ui: &mut Ui, t: &Theme, item: &ItemInfo) {
     }
 }
 
+fn draw_picture(p: &egui::Painter, rect: Rect, tex: &TextureHandle, strength: f32) {
+    let size = tex.resolution_vec2();
+    let k = (rect.width() * 0.92 / size.x).min(rect.height() * 0.92 / size.y);
+    p.image(tex.id(), Rect::from_center_size(rect.center(), size * k), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE.gamma_multiply(strength));
+}
+
 impl App {
-    /// One place for an item: its picture, or its name if the game has no picture.
-    fn cell(&mut self, ui: &mut Ui, s: &State, rect: Rect, item: Option<&ItemInfo>, slot: &str, label: &str) {
+    /// One place for an item: its picture, or its name if the game has no picture. `ghost`: shown faintly if it is empty.
+    #[allow(clippy::too_many_arguments)]
+    fn cell(&mut self, ui: &mut Ui, s: &State, rect: Rect, item: Option<&ItemInfo>, ghost: Option<&ItemInfo>, slot: &str, label: &str) {
         let t = &s.theme;
         let p = ui.painter().clone();
         let Some(item) = item else {
             p.rect(rect, 6, fade(t.background(), 0.6), Stroke::new(1.0, t.line()), StrokeKind::Inside);
+            // A two-handed weapon also fills the off hand, as in the game.
+            if let Some(tex) = ghost.and_then(|g| self.picture(ui.ctx(), &pictures::item_key(g))) {
+                draw_picture(&p, rect, &tex, 0.4);
+                return;
+            }
             p.text(rect.center(), Align2::CENTER_CENTER, label, FontId::proportional(10.5), fade(t.faint(), 0.8));
             return;
         };
@@ -127,9 +139,7 @@ impl App {
         p.rect(rect, 6, if item.rarity == Rarity::Normal { fade(t.raised(), 0.5) } else { fade(color, 0.09) }, Stroke::new(1.0, line), StrokeKind::Inside);
         match self.picture(ui.ctx(), &pictures::item_key(item)) {
             Some(tex) => {
-                let size = tex.resolution_vec2();
-                let k = (rect.width() * 0.92 / size.x).min(rect.height() * 0.92 / size.y);
-                p.image(tex.id(), Rect::from_center_size(rect.center(), size * k), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                draw_picture(&p, rect, &tex, 1.0);
             }
             None => {
                 let mut job = LayoutJob::simple(item.short_name().into(), bold(11.0), color, rect.width() - 6.0);
@@ -300,7 +310,8 @@ impl App {
         for (slot, label, [x, y, w, h]) in DOLL {
             let name = if slot.starts_with("Weapon") && set == 2 { format!("{slot} Swap") } else { slot.to_string() };
             let rect = Rect::from_min_size(start + vec2(x, y) * (CELL + GAP), vec2(size(w), size(h)));
-            self.cell(ui, s, rect, ov.worn(&name), &name, label);
+            let ghost = slot.starts_with("Weapon 2").then(|| ov.worn(&name.replace('2', "1"))).flatten().filter(|w| w.two_handed);
+            self.cell(ui, s, rect, ov.worn(&name), ghost, &name, label);
         }
         // Flasks are two cells high, charms one.
         let belt: Vec<_> = ["Flask", "Charm"].iter().flat_map(|k| ov.gear.iter().filter(move |g| g.slot.starts_with(k))).filter_map(|g| Some((g, g.item.as_ref()?))).collect();
@@ -314,7 +325,7 @@ impl App {
                     x += gap;
                 }
                 let h = if charm { CELL } else { CELL * 2.0 };
-                self.cell(ui, s, Rect::from_min_size(pos2(x, area.top()), vec2(CELL, h)), Some(item), &g.slot, "");
+                self.cell(ui, s, Rect::from_min_size(pos2(x, area.top()), vec2(CELL, h)), Some(item), None, &g.slot, "");
                 x += CELL + GAP;
             }
         }
@@ -327,7 +338,7 @@ impl App {
                     ui.horizontal(|ui| {
                         if self.picture(ui.ctx(), &pictures::item_key(&j.item)).is_some() {
                             let (r, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
-                            self.cell(ui, s, r, Some(&j.item), &j.slot, "");
+                            self.cell(ui, s, r, Some(&j.item), None, &j.slot, "");
                         }
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 1.0;

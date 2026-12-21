@@ -1,5 +1,6 @@
 //! What the overlay shows for a checked item, in the look of the game's item cards: a side box with the effect of
-//! each modifier, in the same rows as on the game's card, and a wide box above or below the card with all the rest.
+//! each modifier, in the same rows as on the game's card, and all changed values; and a wide box above or below the
+//! card with verdict, damage and warnings.
 use crate::{
     core::{Check, Content},
     lines::{card_lines, lines_of},
@@ -12,7 +13,8 @@ use base::{
     util::{compact, fmt},
 };
 use eframe::egui::{self, pos2, text::LayoutJob, vec2, Align, Align2, Color32, Context, CornerRadius, Galley, Layout, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind, TextFormat, TextureHandle, Ui, UiBuilder, Vec2};
-use pictures::{Head, Look, Picture};
+use logic::effects::{net_effects, Net};
+use pictures::{without_ranges, Head, Look, Picture};
 use std::sync::Arc;
 
 /// Width of the wide box when the game's card was not found.
@@ -37,6 +39,10 @@ pub struct Card {
     pub rows: Vec<Option<f32>>,
     /// Distance of two rows.
     pub row: f32,
+    /// Lower edge of the title bar.
+    pub head: f32,
+    /// The game shows the lines without the possible ranges.
+    pub short: bool,
 }
 
 pub enum Spot {
@@ -168,6 +174,11 @@ impl<'a> Style<'a> {
     /// The line between two parts, as in the game.
     fn line(&self, ui: &mut Ui) {
         let rect = space(ui, 9.0);
+        self.line_at(ui, rect.center(), rect.width());
+    }
+
+    fn line_at(&self, ui: &Ui, at: Pos2, width: f32) {
+        let rect = Rect::from_center_size(at, vec2(width, 9.0));
         match self.art {
             Some(art) => {
                 ui.painter().image(art.line.id(), Rect::from_center_size(rect.center(), vec2(rect.width().min(245.0), 8.5)), WHOLE, Color32::WHITE);
@@ -250,26 +261,23 @@ pub fn show(ui: &mut Ui, content: &Content, t: &Theme, art: Option<&Art>, spot: 
     let s = Style::new(t, art, check.map_or(Rarity::Normal, |c| c.item.rarity));
     let mut res = Shown { parts: Vec::new(), actions: Vec::new(), on_control: false };
 
-    // Effects in a row of the game's card go beside it, the others into the wide box.
-    let gained = check.and_then(|c| c.effects.gained.as_deref()).unwrap_or(&[]);
-    let mut beside: Vec<(f32, &ModEffect)> = Vec::new();
-    let mut rest: Vec<&ModEffect> = Vec::new();
-    let rows = match (spot, check) {
-        (Spot::Card(card), Some(c)) => lines_of(gained.iter().map(|m| m.text.as_str()), &card_lines(&c.text)).into_iter().map(|line| row_place(card, line?)).collect(),
-        _ => vec![None; gained.len()],
+    // Only when both items are known: the same modifier on both is no change.
+    let (net, ready) = match check.map(|c| &c.effects) {
+        Some(e) => match (&e.gained, &e.lost) {
+            (Some(gained), Some(lost)) => (net_effects(gained, lost), true),
+            _ => (Net::default(), !e.pending),
+        },
+        None => (Net::default(), true),
     };
-    for (m, y) in gained.iter().zip(rows).filter(|(m, _)| !m.changes.is_empty()) {
-        match y {
-            Some(y) => beside.push((y, m)),
-            None => rest.push(m),
-        }
-    }
 
     let place = match spot {
         Spot::Card(card) => {
             let area = |r: Rect| Area { x: r.left(), y: r.top(), w: r.width(), h: r.height() };
             let room = around(area(card.rect), area(screen), GAP);
-            res.parts.extend(side_box(ui, card, &beside, room.left, room.width, &s));
+            if let Some(c) = check {
+                let changes = c.verdicts.first().map_or(&[][..], |v| &v.changes);
+                res.parts.extend(side_box(ui, card, &Side::new(card, c, net.clone(), ready), changes, room.left, room.width, &s));
+            }
             let width = card.rect.width().max(MIN_WIDTH);
             let x = (card.rect.center().x - width / 2.0).min(screen.right() - width).max(screen.left());
             let y = if room.above { card.rect.top() - GAP - wide_height.min(room.height) } else { card.rect.bottom() + GAP };
@@ -281,7 +289,8 @@ pub fn show(ui: &mut Ui, content: &Content, t: &Theme, art: Option<&Art>, spot: 
             Rect::from_min_size(pos2(x, y), vec2(WIDTH, screen.height()))
         }
     };
-    res.parts.push(wide_box(ui, place, content, &rest, &s, wide_height, &mut res.actions));
+    let list = matches!(spot, Spot::Free(_)).then_some(&net);
+    res.parts.push(wide_box(ui, place, content, list, &s, wide_height, &mut res.actions));
     res.on_control = ui.ctx().input(|i| i.pointer.hover_pos()).is_some() && ui.ctx().output(|o| o.cursor_icon == egui::CursorIcon::PointingHand);
     res
 }
@@ -292,44 +301,172 @@ fn row_place(card: &Card, line: usize) -> Option<f32> {
     Some(y + (line as f32 - near as f32) * card.row).filter(|y| *y > card.rect.top() && *y < card.rect.bottom())
 }
 
-/// The effects, each at the height of its modifier on the game's card. None: nothing changes.
-fn side_box(ui: &Ui, card: &Card, rows: &[(f32, &ModEffect)], left: bool, room: f32, s: &Style) -> Option<Rect> {
-    let top = rows.iter().map(|r| r.0).reduce(f32::min)?;
-    let bottom = rows.iter().map(|r| r.0).fold(top, f32::max);
-    let pad = 14.0;
-    let layout = |size: f32| -> Vec<Arc<Galley>> {
-        let text = |m: &ModEffect| {
-            let mut job = LayoutJob::default();
-            for (i, c) in m.changes.iter().enumerate() {
-                let color = fade(s.tone(c.good), if m.dim { 0.55 } else { 1.0 });
-                job.append(&amount(c), if i > 0 { size } else { 0.0 }, TextFormat::simple(game(size), color));
-            }
-            ui.painter().layout_job(job)
-        };
-        rows.iter().map(|r| text(r.1)).collect()
-    };
-    let widest = |g: &[Arc<Galley>]| g.iter().map(|g| g.size().x).fold(0.0, f32::max);
-    let size = 17.0f32.min(card.row * 0.78);
-    let mut galleys = layout(size);
-    if widest(&galleys) > room - pad * 2.0 {
-        galleys = layout((size * (room - pad * 2.0) / widest(&galleys)).max(8.0));
-    }
-    let width = (widest(&galleys) + pad * 2.0).max(170.0).ceil();
-    let x = if left { card.rect.left() - GAP - width } else { card.rect.right() + GAP };
-    let body = Rect::from_min_max(pos2(x, top - card.row * 0.5 - 3.0), pos2(x + width, bottom + card.row * 0.5 + 5.0));
-    let head = Rect::from_min_max(pos2(x, body.top() - SINGLE_HEIGHT), pos2(x + width, body.top()));
-    s.back(ui, body);
-    s.head(ui, head, false);
-    title(ui, head.center(), "For your build", 16.0, s.name, width - 62.0);
-    for ((y, _), g) in rows.iter().zip(galleys) {
-        // At the edge next to the card.
-        let x = if left { body.right() - pad - g.size().x } else { body.left() + pad };
-        ui.painter().galley(pos2(x, y - g.size().y / 2.0), g, Color32::WHITE);
-    }
-    Some(head.union(body))
+/// The modifiers for the side box.
+struct Side {
+    /// Middle of the row, how the game shows the line, and what changes.
+    rows: Vec<(f32, String, ModEffect)>,
+    /// Upper and lower edge of all modifiers on the card, also of those that change nothing.
+    modifiers: Option<(f32, f32)>,
+    /// Without a row on the card: the lost modifiers.
+    others: Vec<ModEffect>,
+    ready: bool,
 }
 
-fn wide_box(ui: &mut Ui, at: Rect, content: &Content, rest: &[&ModEffect], s: &Style, height: &mut f32, actions: &mut Vec<Action>) -> Rect {
+impl Side {
+    fn new(card: &Card, c: &Check, net: Net, ready: bool) -> Self {
+        let lines = card_lines(&c.text);
+        let found = lines_of(net.rows.iter().map(|m| m.text.as_str()), &lines);
+        let mut side = Side { rows: Vec::new(), modifiers: None, others: Vec::new(), ready };
+        for (m, line) in net.rows.into_iter().zip(found) {
+            match line.and_then(|i| Some((row_place(card, i)?, i))) {
+                Some((y, i)) => {
+                    let (top, bottom) = side.modifiers.unwrap_or((f32::MAX, 0.0));
+                    side.modifiers = Some((top.min(y - card.row / 2.0), bottom.max(y + card.row / 2.0)));
+                    side.rows.push((y, if card.short { without_ranges(&lines[i]) } else { lines[i].clone() }, m));
+                }
+                None => side.others.push(m),
+            }
+        }
+        side.rows.retain(|r| !r.2.changes.is_empty());
+        side.others.extend(net.lost);
+        side.others.retain(|m| !m.changes.is_empty());
+        side
+    }
+}
+
+/// The amounts next to each other, or below each other with this side in line.
+fn amounts(ui: &Ui, m: &ModEffect, size: f32, below: Option<Align>, s: &Style) -> Arc<Galley> {
+    let mut job = LayoutJob { halign: below.unwrap_or(Align::Min), ..Default::default() };
+    for (i, c) in m.changes.iter().enumerate() {
+        let color = fade(s.tone(c.good), if m.dim { 0.55 } else { 1.0 });
+        if below.is_some() && i > 0 {
+            job.append("\n", 0.0, TextFormat::simple(game(size), color));
+        }
+        job.append(&amount(c), if i > 0 && below.is_none() { size } else { 0.0 }, TextFormat::simple(game(size), color));
+    }
+    ui.painter().layout_job(job)
+}
+
+/// As high as the game's card: above, all changed values; then each modifier at the height of its row on the card;
+/// below a line, the lost modifiers. None: nothing changes.
+fn side_box(ui: &Ui, card: &Card, side: &Side, changes: &[Change], left: bool, room: f32, s: &Style) -> Option<Rect> {
+    if side.ready && side.rows.is_empty() && side.others.is_empty() && changes.is_empty() {
+        return None;
+    }
+    let p = ui.painter();
+    let pad = 14.0;
+    let (first, last) = side.modifiers.unwrap_or((card.rect.bottom(), card.rect.bottom()));
+    let space = first - card.head - 14.0;
+    let text = |t: String, size: f32, color: Color32| p.layout_no_wrap(t, game(size), color);
+    let mut changes: Vec<&Change> = changes.iter().collect();
+    changes.sort_by_key(|c| !c.good);
+
+    // Smaller text until everything has room.
+    let edge = if left { Align::Max } else { Align::Min };
+    let mut k = 1.0;
+    let (rows, others, values, columns, above, wide, end) = loop {
+        let size = TEXT * k;
+        let line = ROW * k;
+        let rows: Vec<_> = side.rows.iter().map(|r| amounts(ui, &r.2, 17.0f32.min(card.row * 0.78) * k, None, s)).collect();
+        let others: Vec<_> = side
+            .others
+            .iter()
+            .map(|m| (p.layout(m.text.clone(), game(size), fade(s.muted, if m.dim { 0.6 } else { 1.0 }), 190.0 * k), amounts(ui, m, size, Some(edge), s)))
+            .collect();
+        let values: Vec<_> = changes
+            .iter()
+            .map(|c| (text(c.label.clone(), size, s.muted), text(format!("{}{}{}", sign(c.delta), fmt(c.delta.abs()), c.unit), size, s.tone(c.good))))
+            .collect();
+        // The values fill the place beside the properties of the item, otherwise they go to the end.
+        let fit = (space / line).max(0.0) as usize;
+        let above = fit > 0 && values.len() <= fit * 3;
+        let columns = if above { values.len().div_ceil(fit).max(1) } else { 2.min(values.len()).max(1) };
+        let column = values.iter().map(|v| v.0.size().x).fold(0.0, f32::max) + 16.0 + values.iter().map(|v| v.1.size().x).fold(0.0, f32::max);
+        let wide = rows
+            .iter()
+            .map(|g| g.size().x)
+            .chain(others.iter().map(|(a, b)| a.size().x + 18.0 + b.size().x))
+            .chain([if values.is_empty() { 0.0 } else { column * columns as f32 + 26.0 * (columns - 1) as f32 }, 160.0])
+            .fold(0.0, f32::max);
+        let mut end = last;
+        if !others.is_empty() {
+            end += 12.0 + others.iter().map(|(a, b)| a.size().y.max(b.size().y) + 4.0).sum::<f32>();
+        }
+        if !above && !values.is_empty() {
+            end += 12.0 + values.len().div_ceil(columns) as f32 * line;
+        }
+        if k < 0.6 || (wide + pad * 2.0 <= room && end + 8.0 <= ui.max_rect().bottom()) {
+            break (rows, others, values, columns, above, wide, end);
+        }
+        k -= 0.06;
+    };
+
+    let width = (wide + pad * 2.0).ceil();
+    let x = if left { card.rect.left() - GAP - width } else { card.rect.right() + GAP };
+    let whole = Rect::from_min_max(pos2(x, card.rect.top()), pos2(x + width, card.rect.bottom().max(end + 8.0)));
+    let head = Rect::from_min_max(whole.min, pos2(whole.right(), card.head));
+    s.back(ui, Rect::from_min_max(head.left_bottom(), whole.max));
+    let double = head.height() > (SINGLE_HEIGHT + DOUBLE_HEIGHT) / 2.0;
+    s.head(ui, head, double);
+    title(ui, head.center(), "For your build", if double { 19.0 } else { 16.0 }, s.name, width - if double { 100.0 } else { 62.0 });
+
+    let inner = whole.shrink2(vec2(pad, 0.0));
+    let table = |top: f32| {
+        let gap = 26.0;
+        let column = (inner.width() - gap * (columns - 1) as f32) / columns as f32;
+        for (i, (name, value)) in values.iter().enumerate() {
+            let (x, y) = (inner.left() + (column + gap) * (i % columns) as f32, top + ROW * k * (i / columns) as f32);
+            p.galley(pos2(x, y), name.clone(), s.muted);
+            p.galley(pos2(x + column - value.size().x, y), value.clone(), s.muted);
+        }
+    };
+    if above && !values.is_empty() {
+        table(card.head + 7.0);
+        if side.modifiers.is_some() {
+            s.line_at(ui, pos2(whole.center().x, first - 3.0), width);
+        }
+    }
+
+    // Dim lines above and below each row, up to the text on the card.
+    let dim = Stroke::new(1.0, fade(s.name, 0.28));
+    for ((y, line, _), g) in side.rows.iter().zip(rows) {
+        let half = (text(line.clone(), card.row * 0.861, s.muted).size().x / 2.0 + 10.0).min(card.rect.width() / 2.0);
+        let across = if left { inner.left()..=card.rect.center().x - half } else { card.rect.center().x + half..=inner.right() };
+        for y in [y - card.row / 2.0, y + card.row / 2.0] {
+            p.hline(across.clone(), y, dim);
+        }
+        // At the edge next to the card.
+        let x = if left { inner.right() - g.size().x } else { inner.left() };
+        p.galley(pos2(x, y - g.size().y / 2.0), g, Color32::WHITE);
+    }
+    if !side.ready {
+        let y = if side.modifiers.is_some() { first } else { card.rect.bottom() - card.row * 1.5 };
+        title(ui, pos2(whole.center().x, y + card.row / 2.0), "Calculating…", TEXT, s.muted, width);
+    }
+
+    let mut y = last;
+    if !others.is_empty() {
+        s.line_at(ui, pos2(whole.center().x, y + 5.0), width);
+        y += 12.0;
+        for (i, (name, value)) in others.into_iter().enumerate() {
+            if i > 0 {
+                p.hline(inner.x_range(), y - 2.0, dim);
+            }
+            let (a, b) = if left { (inner.left(), inner.right()) } else { (inner.right() - name.size().x, inner.left()) };
+            let height = name.size().y.max(value.size().y);
+            p.galley(pos2(b, y + (height - value.size().y) / 2.0), value, s.muted);
+            p.galley(pos2(a, y), name, s.muted);
+            y += height + 4.0;
+        }
+    }
+    if !above && !values.is_empty() {
+        s.line_at(ui, pos2(whole.center().x, y + 5.0), width);
+        table(y + 12.0);
+    }
+    Some(whole)
+}
+
+fn wide_box(ui: &mut Ui, at: Rect, content: &Content, list: Option<&Net>, s: &Style, height: &mut f32, actions: &mut Vec<Action>) -> Rect {
     let double = matches!(content, Content::Check(_));
     let head = Rect::from_min_size(at.min, vec2(at.width(), if double { DOUBLE_HEIGHT } else { SINGLE_HEIGHT }));
     s.back(ui, Rect::from_min_max(head.left_bottom(), pos2(at.right(), (at.top() + *height).clamp(head.bottom(), at.bottom()))));
@@ -357,7 +494,7 @@ fn wide_box(ui: &mut Ui, at: Rect, content: &Content, rest: &[&ModEffect], s: &S
         ui.spacing_mut().item_spacing = vec2(8.0, 3.0);
         match content {
             Content::Error(text) => centered(ui, &[(text.clone(), s.text)], TEXT),
-            Content::Check(c) => check(ui, c, rest, s, actions),
+            Content::Check(c) => check(ui, c, list, s, actions),
         }
     });
     *height = (out.content_size.y.min(inner.height()) + inner.top() - at.top() + 9.0).ceil();
@@ -370,7 +507,7 @@ fn instead(v: &SlotVerdict) -> String {
     format!("{}{}: now {worn}", slot[..1].to_uppercase(), &slot[1..])
 }
 
-fn check(ui: &mut Ui, c: &Check, rest: &[&ModEffect], s: &Style, actions: &mut Vec<Action>) {
+fn check(ui: &mut Ui, c: &Check, list: Option<&Net>, s: &Style, actions: &mut Vec<Action>) {
     for (i, v) in c.verdicts.iter().enumerate() {
         let first = i == 0;
         if !first {
@@ -388,10 +525,10 @@ fn check(ui: &mut Ui, c: &Check, rest: &[&ModEffect], s: &Style, actions: &mut V
             fit(ui, f, first, s);
         }
         if first {
-            stats(ui, &v.changes, s);
-            if c.effects.slot == v.slot {
-                effects(ui, c, v, rest, s);
+            if let Some(net) = list {
+                everything(ui, &v.changes, net, c.effects.pending, s);
             }
+            skills(ui, c, s);
             s.line(ui);
         }
         buttons(ui, c, v, first, s, actions);
@@ -424,75 +561,56 @@ fn numbers(ui: &mut Ui, v: &SlotVerdict, c: &Check, s: &Style) {
     line("Effective HP", v.ehp_delta, v.ehp_pct);
 }
 
-/// Name and change of each value, in columns; first what gets better.
-fn stats(ui: &mut Ui, changes: &[Change], s: &Style) {
-    if changes.is_empty() {
+/// Name and amount, in columns.
+fn table(ui: &mut Ui, list: &[(String, Color32, String, Color32)], s: &Style) {
+    if list.is_empty() {
         return;
     }
-    let mut changes: Vec<&Change> = changes.iter().collect();
-    changes.sort_by_key(|c| !c.good);
     s.line(ui);
     let gap = 30.0;
     let full = ui.available_width();
-    let columns = ((full / 190.0) as usize).clamp(1, 4).min(changes.len());
+    let most = if list.len() == 4 { 2 } else { 3 };
+    let columns = ((full / 190.0) as usize).clamp(1, most).min(list.len());
     let gaps = gap * (columns - 1) as f32;
-    let width = ((full - gaps) / columns as f32).min(230.0);
+    let width = ((full - gaps) / columns as f32).min(250.0);
     let start = (full - width * columns as f32 - gaps) / 2.0;
-    for row in changes.chunks(columns) {
+    for row in list.chunks(columns) {
         let rect = space(ui, ROW);
-        for (i, c) in row.iter().enumerate() {
+        for (i, (name, color, value, tone)) in row.iter().enumerate() {
             let x = rect.left() + start + (width + gap) * i as f32;
             let p = ui.painter();
-            p.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, &c.label, game(TEXT), s.muted);
-            p.text(pos2(x + width, rect.center().y), Align2::RIGHT_CENTER, format!("{}{}{}", sign(c.delta), fmt(c.delta.abs()), c.unit), game(TEXT), s.tone(c.good));
+            p.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, name, game(TEXT), *color);
+            p.text(pos2(x + width, rect.center().y), Align2::RIGHT_CENTER, value, game(TEXT), *tone);
         }
     }
 }
 
-/// Modifiers without a row beside the card, what goes missing with the worn item, and the damage of each skill.
-fn effects(ui: &mut Ui, c: &Check, v: &SlotVerdict, rest: &[&ModEffect], s: &Style) {
-    let e = &c.effects;
-    let lost: Vec<&ModEffect> = e.lost.iter().flatten().filter(|m| !m.changes.is_empty()).collect();
-    let mut skills: Vec<ModEffect> = e
-        .skills
-        .iter()
-        .flatten()
-        .filter(|s| (s.after - s.before).abs() >= (s.before * 0.0005).max(1.0))
-        .map(|s| {
-            let d = (s.after - s.before).round();
-            ModEffect { text: s.name.clone(), changes: vec![Change { key: "dps".into(), label: "DPS".into(), delta: d, unit: "", good: d > 0.0 }], dim: false }
-        })
-        .collect();
-    skills.sort_by(|a, b| b.changes[0].delta.total_cmp(&a.changes[0].delta));
-    let lists = [
-        ("Each modifier".to_string(), rest.to_vec(), lighter(s.t.magic(), 0.3)),
-        (format!("Without {}", v.replaces.as_deref().unwrap_or("your item")), lost, s.muted),
-        ("DPS of each skill".to_string(), skills.iter().collect(), lighter(s.t.gem(), 0.3)),
-    ];
-    let lists: Vec<_> = lists.iter().filter(|l| !l.1.is_empty()).collect();
-    // Two lists beside each other if there is room.
-    let gap = 26.0;
-    for pair in lists.chunks(if ui.available_width() >= 500.0 { 2 } else { 1 }) {
-        s.line(ui);
-        let width = (ui.available_width() - gap * (pair.len() - 1) as f32) / pair.len() as f32;
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for (name, mods, color) in pair {
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(8.0, 3.0);
-                    ui.set_width(width);
-                    let rect = space(ui, ROW);
-                    title(ui, rect.center(), name, TEXT, s.name, rect.width());
-                    for m in mods {
-                        modifier(ui, m, *color, s);
-                    }
-                });
-            }
-        });
+/// Without the game's card there is no side box: its content.
+fn everything(ui: &mut Ui, changes: &[Change], net: &Net, pending: bool, s: &Style) {
+    let mut changes: Vec<&Change> = changes.iter().collect();
+    changes.sort_by_key(|c| !c.good);
+    let list: Vec<_> = changes.iter().map(|c| (c.label.clone(), s.muted, format!("{}{}{}", sign(c.delta), fmt(c.delta.abs()), c.unit), s.tone(c.good))).collect();
+    table(ui, &list, s);
+    for (mods, color) in [(&net.rows, lighter(s.t.magic(), 0.3)), (&net.lost, s.muted)] {
+        let mods: Vec<_> = mods.iter().filter(|m| !m.changes.is_empty()).collect();
+        if !mods.is_empty() {
+            s.line(ui);
+        }
+        for m in mods {
+            modifier(ui, m, color, s);
+        }
     }
-    if e.pending {
-        centered(ui, &[("Calculating each modifier…".into(), s.muted)], TEXT - 1.0);
+    if pending {
+        centered(ui, &[("Calculating…".into(), s.muted)], TEXT - 1.0);
     }
+}
+
+/// The damage of each skill, best change first.
+fn skills(ui: &mut Ui, c: &Check, s: &Style) {
+    let mut skills: Vec<_> = c.effects.skills.iter().flatten().map(|k| (&k.name, k.after - k.before, k.before)).filter(|k| k.1.abs() >= (k.2 * 0.0005).max(1.0)).collect();
+    skills.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let list: Vec<_> = skills.iter().map(|(name, d, _)| (name.to_string(), lighter(s.t.gem(), 0.3), format!("{}{} DPS", sign(*d), compact(d.abs().round())), s.tone(*d > 0.0))).collect();
+    table(ui, &list, s);
 }
 
 /// The modifier on the left, its effects below each other on the right.

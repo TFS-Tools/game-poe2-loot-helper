@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.2
+
+**Changed**
+- Item check: the box beside the item card shows all changed values. Each row shows the difference to the same modifier
+  of the item you wear; the modifiers you lose are below a line. Dim lines lead from each row to the text on the card.
+- The box above or below the card shows verdict, damage and warnings only.
+- Character page: a two-handed weapon also shows faintly in the off hand.
+
+**Fixed**
+- A checked item was calculated with 20 % quality. The item you wear looked better than itself.
+- The boxes could appear in a wrong place and cover the item card.
+- The box beside the card was missing when only lost modifiers changed something.
+- The keys of the copy command stay down for 100 ms, so that the game does not keep its item card open.
+
 ## 0.2.1
 
 **New**

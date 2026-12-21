@@ -33,6 +33,8 @@ pub struct Found {
     pub rows: Vec<Option<f32>>,
     /// Distance of two rows.
     pub row: f32,
+    /// The rows are without the possible ranges (Alt is not pressed).
+    pub short: bool,
 }
 
 /// A small picture to look for, with its mean brightness already taken away.
@@ -115,23 +117,31 @@ impl Finder {
     /// The card of an item of this rarity that the mouse (in small pixels) points at. `lines`: the item's text.
     pub fn find(&self, s: &Small, rarity: Rarity, mouse: (f32, f32), lines: &[String]) -> Option<Found> {
         let rarity = if rarity == Rarity::Relic { Rarity::Unique } else { rarity };
-        let all = self.ends.iter().filter(|(r, _)| *r == rarity).filter_map(|(_, e)| title(s, e, mouse));
-        let (_, mut found) = all.max_by(|a, b| a.0.total_cmp(&b.0))?;
-        self.find_rows(s, &mut found, lines);
+        let mut all: Vec<(f32, Found)> = self.ends.iter().filter(|(r, _)| *r == rarity).flat_map(|(_, e)| titles(s, e, mouse)).collect();
+        all.sort_by(|a, b| b.0.total_cmp(&a.0));
+        // Other things on the screen can look like a title bar: the text of the item decides.
+        let mut found = all.into_iter().take(4).find_map(|(score, mut found)| {
+            let text = self.find_rows(s, &mut found, lines);
+            (text >= TEXT_SURE || score >= TITLE_SURE).then_some(found)
+        })?;
         let last = found.rows.iter().flatten().fold(found.head + ROW, |a, b| a.max(*b));
         found.bottom = lower_edge(s, &found, last + ROW * 0.5).unwrap_or(last + ROW * 0.8);
         Some(found)
     }
 
-    fn find_rows(&self, s: &Small, card: &mut Found, lines: &[String]) {
+    /// Returns how well the best line fits.
+    fn find_rows(&self, s: &Small, card: &mut Found, lines: &[String]) -> f32 {
         card.row = ROW;
         card.rows = vec![None; lines.len()];
-        let Some(font) = &self.font else { return };
+        let Some(font) = &self.font else { return 0.0 };
         // With Alt the game shows the possible range behind each value: "+90(86-102) to Armour".
         let short: Vec<String> = lines.iter().map(|l| without_ranges(l)).collect();
-        let (a, rows) = place(s, card, font, lines);
-        let (b, short_rows) = place(s, card, font, &short);
-        card.rows = if b > a { short_rows } else { rows };
+        let long = place(s, card, font, lines);
+        let short = place(s, card, font, &short);
+        card.short = short.sum > long.sum;
+        let best = if card.short { short } else { long };
+        card.rows = best.rows;
+        best.surest
     }
 }
 
@@ -154,12 +164,14 @@ pub fn without_ranges(line: &str) -> String {
 
 const LEFT_SURE: f32 = 0.62;
 const RIGHT_SURE: f32 = 0.45;
+/// Both ends together: certain also without text.
+const TITLE_SURE: f32 = 1.7;
+const TEXT_SURE: f32 = 0.6;
 
-/// The title bar: its left end, and at the same height its right end, on both sides of the mouse.
-fn title(s: &Small, e: &Ends, mouse: (f32, f32)) -> Option<(f32, Found)> {
+/// Possible title bars: the left end, and at the same height the right end, on both sides of the mouse.
+fn titles(s: &Small, e: &Ends, mouse: (f32, f32)) -> Vec<(f32, Found)> {
     let mouse = mouse.0.clamp(0.0, s.width as f32) as usize;
-    let mut best: Option<(f32, usize, usize, usize)> = None;
-    let mut lefts = Vec::new();
+    let mut lefts: Vec<(f32, usize, usize)> = Vec::new();
     for y in 0..s.height.saturating_sub(e.left.h) {
         for x in mouse.saturating_sub(HEIGHT)..=mouse {
             let l = likeness(s, &e.left, x, y);
@@ -169,29 +181,40 @@ fn title(s: &Small, e: &Ends, mouse: (f32, f32)) -> Option<(f32, Found)> {
         }
     }
     lefts.sort_by(|a, b| b.0.total_cmp(&a.0));
-    for &(l, x, y) in lefts.iter().take(12) {
+    // Only the best place of each title bar.
+    let mut apart: Vec<(f32, usize, usize)> = Vec::new();
+    for l in lefts {
+        if apart.len() < 8 && apart.iter().all(|a| a.1.abs_diff(l.1) > 3 || a.2.abs_diff(l.2) > 3) {
+            apart.push(l);
+        }
+    }
+    let right_end = |&(l, x, y): &(f32, usize, usize)| {
+        let mut best: Option<(f32, usize, usize, usize)> = None;
         for right in (x + e.left.w).max(mouse.saturating_sub(e.right.w))..s.width.saturating_sub(e.right.w) + 1 {
             let r = likeness(s, &e.right, right, y);
             if r > RIGHT_SURE && best.is_none_or(|b| l + r > b.0) {
                 best = Some((l + r, x, y, right));
             }
         }
-    }
-    let (score, x, y, right) = best?;
+        best
+    };
+    apart.iter().filter_map(right_end).map(|(score, x, y, right)| (score, exact_place(s, e, x, y, right))).collect()
+}
+
+fn exact_place(s: &Small, e: &Ends, x: usize, y: usize, right: usize) -> Found {
     let at = |p: &Pattern, x: usize, dx: i32, dy: i32| match (x.checked_add_signed(dx as isize), y.checked_add_signed(dy as isize)) {
         (Some(x), Some(y)) => likeness(s, p, x, y),
         _ => 0.0,
     };
     let exact = |p: &Pattern, x: usize| x as f32 + between(at(p, x, -1, 0), at(p, x, 0, 0), at(p, x, 1, 0));
     let top = (y as f32 + between(at(&e.left, x, 0, -1), at(&e.left, x, 0, 0), at(&e.left, x, 0, 1))) * PIXEL;
-    let found = Found {
+    Found {
         left: exact(&e.left, x) * PIXEL,
         right: exact(&e.right, right) * PIXEL + e.width,
         top,
         head: top + e.height,
         ..Default::default()
-    };
-    Some((score, found))
+    }
 }
 
 /// The line of text as the game draws it, one row high.
@@ -227,8 +250,17 @@ fn text_pattern(font: &FontVec, text: &str) -> Pattern {
 
 const ROW_SURE: f32 = 0.42;
 
-/// Finds the lines from top to bottom, in this order. Returns how good the result is, and the middle of each row.
-fn place(s: &Small, card: &Found, font: &FontVec, lines: &[String]) -> (f32, Vec<Option<f32>>) {
+struct Placed {
+    /// How good the result is.
+    sum: f32,
+    /// The best single line.
+    surest: f32,
+    /// The middle of each row.
+    rows: Vec<Option<f32>>,
+}
+
+/// Finds the lines from top to bottom, in this order.
+fn place(s: &Small, card: &Found, font: &FontVec, lines: &[String]) -> Placed {
     let middle = (card.left + card.right) / 2.0 / PIXEL;
     let first = (card.head / PIXEL) as usize;
     let count = s.height.saturating_sub(first + (ROW / PIXEL) as usize);
@@ -268,6 +300,7 @@ fn place(s: &Small, card: &Found, font: &FontVec, lines: &[String]) -> (f32, Vec
         }
     }
     let mut rows = vec![None; lines.len()];
+    let mut surest = 0f32;
     let mut y = count;
     for i in (1..=lines.len()).rev() {
         while y > 0 && best[i][y] == best[i][y - 1] {
@@ -277,11 +310,12 @@ fn place(s: &Small, card: &Found, font: &FontVec, lines: &[String]) -> (f32, Vec
             continue;
         }
         let row = &all[i - 1];
+        surest = surest.max(row[y - 1]);
         let exact = (y - 1) as f32 + between(if y > 1 { row[y - 2] } else { 0.0 }, row[y - 1], row.get(y).copied().unwrap_or(0.0));
         rows[i - 1] = Some((first as f32 + exact) * PIXEL + ROW / 2.0);
         y = (y - 1).saturating_sub(step - 1);
     }
-    (best[lines.len()][count], rows)
+    Placed { sum: best[lines.len()][count], surest, rows }
 }
 
 /// Below its lower edge the screen is not darkened any more.
@@ -364,6 +398,18 @@ mod tests {
             assert_eq!(f.find(&s, Rarity::Magic, (460.0, 300.0), &lines), None);
             assert_eq!(f.find(&s, Rarity::Rare, (900.0, 300.0), &lines), None);
         }
+    }
+
+    #[test]
+    fn a_frame_without_the_text_of_the_item_is_not_the_card() {
+        let f = finder();
+        let s = screen(&f, (300, 100, 620, 250), &[]);
+        // The ends are not clear, as with a wrong frame.
+        let mut seed = 3;
+        let pixels = s.pixels.iter().map(|p| p / 2 + noise(&mut seed) / 4).collect();
+        let s = Small { pixels, ..s };
+        assert!(!titles(&s, &f.ends[0].1, (460.0, 300.0)).is_empty());
+        assert_eq!(f.find(&s, Rarity::Rare, (460.0, 300.0), &LINES.map(String::from)), None);
     }
 
     #[test]

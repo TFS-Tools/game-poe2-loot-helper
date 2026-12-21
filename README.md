@@ -162,8 +162,9 @@ resistances …; a unique: that unique).
 Hover over an item in game and press the hotkey (default **Alt+D**, changeable on the *Item check* page). When you
 release the keys, two boxes attach to the item card of the game, in the look of the item's rarity:
 
-- **Beside the card:** what each modifier gives you, in the same row as the modifier (▲ +230 Life, ▼ −420 DPS).
-- **Above or below the card**, as wide as the card: the verdict and all other information.
+- **Beside the card:** all changed values, and in the row of each modifier the difference to the same modifier of the
+  item you wear (▲ +230 Life, ▼ −420 DPS). Below a line: the modifiers you lose.
+- **Above or below the card**, as wide as the card: verdict, damage and warnings.
 
 Each box goes to the side with more free space. The boxes show only values that change:
 

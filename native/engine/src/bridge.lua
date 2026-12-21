@@ -117,6 +117,7 @@ local function describeItem(item)
 		base = item.baseName,
 		rarity = item.rarity,
 		corrupted = item.corrupted or false,
+		twoHanded = item.base and item.base.tags and item.base.tags.two_hand_weapon or nil,
 		quality = item.quality,
 		itemLevel = item.itemLevel,
 		mods = modLines(item),
@@ -402,7 +403,7 @@ local function parseItem(text)
 	if not item.base then
 		error("Path of Building does not know this item base", 0)
 	end
-	item:NormaliseQuality()
+	-- No NormaliseQuality here: it would give every item 20 % quality, and the same item would look better than the worn one.
 	item:BuildModList()
 	return item
 end

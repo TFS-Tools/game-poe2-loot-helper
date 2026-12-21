@@ -21,6 +21,7 @@ use std::{
     ptr::null_mut,
     sync::{mpsc, Arc, Mutex},
     thread,
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM},
@@ -98,6 +99,9 @@ struct GameCard {
     rect: Rect,
     rows: Vec<Option<f32>>,
     row: f32,
+    /// Lower edge of the title bar.
+    head: f32,
+    short: bool,
 }
 
 impl GameCard {
@@ -108,7 +112,7 @@ impl GameCard {
             (Some(a), Some(b)) => near(*a, *b),
             _ => a.is_some() == b.is_some(),
         });
-        near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h) && rows
+        near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h) && rows && self.short == o.short
     }
 }
 
@@ -142,6 +146,8 @@ struct Overlay {
     card_picture: Vec<u8>,
     /// Look for the card so many more times.
     look_again: u32,
+    /// Since when the card of a new item is looked for.
+    search: Option<Instant>,
     ticks: u32,
     alt: bool,
     wide_height: f32,
@@ -292,6 +298,7 @@ impl Overlay {
             card: None,
             card_picture: Vec::new(),
             look_again: 0,
+            search: None,
             ticks: 0,
             alt: false,
             wide_height: 300.0,
@@ -315,6 +322,13 @@ impl Overlay {
             Order::Show(c) => {
                 self.content = Some(c);
                 self.leave.clear();
+                self.search = None;
+                if self.visible {
+                    // The boxes of the last item could cover the card of this one.
+                    self.visible = false;
+                    unsafe { ShowWindow(self.window, SW_HIDE) };
+                    std::thread::sleep(Duration::from_millis(50));
+                }
                 (self.fresh, self.dirty) = (true, true);
             }
             Order::Update(c) => {
@@ -378,6 +392,8 @@ impl Overlay {
             rect: Rect { x: a.x + found.left * k, y: a.y + found.top * k, w: (found.right - found.left) * k, h: (found.bottom - found.top) * k },
             rows: found.rows.iter().map(|y| y.map(|y| a.y + y * k)).collect(),
             row: found.row * k,
+            head: a.y + found.head * k,
+            short: found.short,
         };
         self.card_picture = part_of(&small, &card, a, unit);
         if !self.card.as_ref().is_some_and(|c| c.close_to(&card)) {
@@ -389,6 +405,10 @@ impl Overlay {
 
     /// The card changes its size when Alt is pressed or released: the boxes follow it.
     fn follow_card(&mut self) {
+        if self.fresh {
+            self.dirty = true; // still not shown
+            return;
+        }
         if self.press.is_some() || self.shift != (0.0, 0.0) {
             return;
         }
@@ -397,7 +417,7 @@ impl Overlay {
         if alt != self.alt {
             self.alt = alt;
             self.look_again = 3;
-        } else if self.card.is_some() && self.ticks.is_multiple_of(8) {
+        } else if self.ticks.is_multiple_of(8) {
             self.look_again = 1;
         }
         if self.look_again > 0 {
@@ -429,8 +449,14 @@ impl Overlay {
             let [x, y, w, h] = win::game_area(self.item);
             self.area = Rect { x, y, w, h };
             (self.card, self.shift, self.look_again, self.alt) = (None, (0.0, 0.0), 4, win::alt_down());
-            self.find_card();
+            // The game may show its card a moment later.
+            let found = self.find_card();
             self.dirty = false;
+            let since = *self.search.get_or_insert_with(Instant::now);
+            if !found && self.look.is_some() && matches!(content, Content::Check(_)) && since.elapsed() < Duration::from_millis(700) {
+                unsafe { SetTimer(self.window, CARD_TIMER, 60, None) };
+                return;
+            }
         }
         let area = self.area;
         self.scale = (area.h / 1080.0).max(0.7) * state.theme.overlay_size;
@@ -440,6 +466,8 @@ impl Overlay {
                 rect: egui::Rect::from_min_size(pos2((c.rect.x - area.x) / k, (c.rect.y - area.y) / k), vec2(c.rect.w / k, c.rect.h / k)),
                 rows: c.rows.iter().map(|y| y.map(|y| (y - area.y) / k)).collect(),
                 row: c.row / k,
+                head: (c.head - area.y) / k,
+                short: c.short,
             }),
             None => {
                 let saved = state.stored.settings.overlay_position.filter(|_| stays).map(|p| (p.x as f32, p.y as f32));
@@ -606,7 +634,7 @@ impl Overlay {
 
     fn hide(&mut self) {
         *self.open.lock().unwrap() = false;
-        (self.visible, self.press, self.card) = (false, None, None);
+        (self.visible, self.fresh, self.press, self.card) = (false, false, None, None);
         self.leave.clear();
         self.events.clear();
         unsafe {

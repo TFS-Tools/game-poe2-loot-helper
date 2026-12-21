@@ -268,6 +268,8 @@ fn overlay_in_game_pictures() {
             rect: Rect::from_min_max(egui::pos2(at(found.left), at(found.top)), egui::pos2(at(found.right), at(found.bottom))),
             rows: found.rows.iter().map(|y| y.map(at)).collect(),
             row: at(found.row),
+            head: at(found.head),
+            short: found.short,
         });
         let started = Instant::now();
         let p = crate::overlay::render(&ctx, &mut raster, &content, &theme, Some(&art), &spot, scale, (w as f32, h as f32), &mut 300.0, vec![]);
@@ -286,5 +288,16 @@ fn overlay_in_game_pictures() {
             }
         }
         std::fs::write(file.with_extension("bmp"), bmp(&all, w, h)).unwrap();
+        if check.item.two_handed {
+            // The character page shows it faintly in the off hand too.
+            core.equip(&check.verdicts[0].slot);
+            until("equipped", || core.state().overview.as_ref().is_some_and(|o| o.gear.iter().filter_map(|g| g.item.as_ref()).any(|i| i.two_handed)) && core.state().busy.is_none());
+            std::thread::sleep(Duration::from_secs(1));
+            let mut screen = Screen::new(core.clone());
+            screen.settle();
+            screen.app.shown_set = Some(if check.verdicts[0].slot.ends_with("Swap") { 2 } else { 1 });
+            screen.settle();
+            screen.save("two-handed");
+        }
     }
 }

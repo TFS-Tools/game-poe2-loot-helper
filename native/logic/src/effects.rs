@@ -117,6 +117,35 @@ pub fn mod_effects(part: &EffectsPart, side: Side, profile: &Profile) -> Vec<Mod
         .collect()
 }
 
+/// The checked item against the worn one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Net {
+    /// For each modifier of the checked item: what changes, less what the same modifier of the worn item gives.
+    pub rows: Vec<ModEffect>,
+    /// Modifiers that only the worn item has.
+    pub lost: Vec<ModEffect>,
+}
+
+pub fn net_effects(gained: &[ModEffect], lost: &[ModEffect]) -> Net {
+    let kind = |m: &ModEffect| m.text.chars().filter(|c| !(c.is_ascii_digit() || "+-.".contains(*c))).collect::<String>().to_lowercase();
+    let mut lost = lost.to_vec();
+    let rows = gained.iter().map(|g| {
+        let Some(i) = lost.iter().position(|l| kind(l) == kind(g)) else { return g.clone() };
+        let mut changes = g.changes.clone();
+        for l in lost.remove(i).changes {
+            match changes.iter_mut().find(|c| c.key == l.key) {
+                Some(c) => c.delta = round1(c.delta + l.delta),
+                None => changes.push(l),
+            }
+        }
+        changes.retain(|c| c.delta.abs() >= if c.key == "CombinedDPS" { 1.0 } else { 0.1 });
+        changes.iter_mut().for_each(|c| c.good = c.delta > 0.0);
+        ModEffect { changes, ..g.clone() }
+    });
+    let rows = rows.collect();
+    Net { rows, lost }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,6 +230,26 @@ mod tests {
         assert_eq!(mod_effects(&part, Side::Gained, &melee())[0].changes[0].delta, 50.0);
         let lost = &mod_effects(&part, Side::Lost, &melee())[0].changes[0];
         assert!(lost.delta == -50.0 && !lost.good);
+    }
+
+    #[test]
+    fn sets_the_same_modifiers_of_both_items_against_each_other() {
+        let m = |text: &str, changes: &[(&str, f64)]| ModEffect {
+            text: text.into(),
+            changes: changes.iter().map(|(k, d)| Change { key: k.to_string(), label: k.to_string(), delta: *d, unit: "", good: *d > 0.0 }).collect(),
+            dim: false,
+        };
+        let new = [m("+73 to maximum Life", &[("Life", 73.0)]), m("+9% to Cold Resistance", &[("ColdResistTotal", 9.0)])];
+        let old = [m("+35 to maximum Life", &[("Life", -35.0)]), m("4% increased Attack Speed", &[("CombinedDPS", -7.7)])];
+        let net = net_effects(&new, &old);
+        assert_eq!(net.rows, [m("+73 to maximum Life", &[("Life", 38.0)]), new[1].clone()]);
+        assert_eq!(net.lost, [old[1].clone()]);
+        // A better modifier of the worn item, and one that does nothing on the new item.
+        assert_eq!(net_effects(&[m("+5 to maximum Life", &[])], &old).rows[0], m("+5 to maximum Life", &[("Life", -35.0)]));
+        // The same item: nothing changes.
+        let worn = [m("+73 to maximum Life", &[("Life", -73.0)]), m("+9% to Cold Resistance", &[("ColdResistTotal", -9.0)])];
+        let same = net_effects(&new, &worn);
+        assert!(same.lost.is_empty() && same.rows.iter().all(|r| r.changes.is_empty()));
     }
 
     #[test]

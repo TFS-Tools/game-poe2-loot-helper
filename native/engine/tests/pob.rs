@@ -38,6 +38,16 @@ fn calculates_like_path_of_building() {
     let part = engine.effects("Ring 1", "gained", &ring).unwrap();
     assert_eq!(part.mods.len(), ov.worn("Ring 1").unwrap().mods.len());
     assert!(!engine.skill_effects("Ring 1", &ring).unwrap().is_empty());
+    // The worn item itself changes nothing, also if it has less than 20 % quality.
+    for slot in ["Helmet", "Body Armour", "Gloves", "Boots"] {
+        let worn = ov.worn(slot).unwrap();
+        let (same, _) = engine.compare(&worn.raw).unwrap();
+        assert_eq!(same.slots[0].delta, Default::default(), "{slot} {:?}", worn.quality);
+        assert_eq!(same.item.quality, worn.quality);
+    }
+    let plain = "Item Class: Gloves\nRarity: Rare\nTest Fist\nSuede Bracers\n--------\nItem Level: 60\n--------\n+60 to maximum Life\n";
+    assert_eq!(engine.compare(plain).unwrap().0.item.quality.unwrap_or(0.0), 0.0);
+
     // Copied with the possible range: shown with the value of the item.
     let rolled = "Item Class: Rings\nRarity: Rare\nTest Loop\nSapphire Ring\n--------\nItem Level: 60\n--------\n{ Prefix Modifier \"Virile\" (Tier: 3) }\n+80(70-84) to maximum Life\n";
     let part = engine.effects("Ring 1", "gained", rolled).unwrap();

@@ -372,7 +372,7 @@ impl App {
             head(ui, t, "In game", "");
             rich(ui, t, "Hover over an item and press the hotkey. The overlay says whether it is **better, worse or a trade-off** for your build, with warnings first.");
             rich(ui, t, "**Basic damage** is what the hits of one projectile do, without charges, Rage and ailments. **Advanced damage** has maximum charges and Rage, and adds ignite, poison, bleeding and other damage.");
-            rich(ui, t, "The overlay attaches to the item card of the game: **beside** it what each modifier gives you, in the same row; **above or below** it the verdict, all other changes, what you lose with the item you wear, and the damage of each skill. It opens when you release the keys.");
+            rich(ui, t, "The overlay attaches to the item card of the game: **beside** it all changed values, what each modifier changes compared with the item you wear (in the same row), and the modifiers you lose; **above or below** it the verdict, warnings and the damage of each skill. It opens when you release the keys.");
             let stays = s.stored.settings.overlay_stays;
             if switch(ui, t, !stays, "Show beside the item and close when the mouse moves away").clicked() {
                 if let Some(o) = self.core.overlay.get() {

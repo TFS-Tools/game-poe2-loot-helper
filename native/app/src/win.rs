@@ -15,7 +15,7 @@ use windows_sys::Win32::{
     UI::{
         HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
         Input::KeyboardAndMouse::{
-            GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL, VK_MENU, VK_SHIFT,
+            GetAsyncKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VK_CONTROL, VK_MENU, VK_SHIFT,
         },
         Shell::{ShellExecuteW, SHGetKnownFolderPath, FOLDERID_Documents},
         WindowsAndMessaging::{FindWindowW, GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, MessageBoxW, SetForegroundWindow, ShowWindow, IsIconic, MB_ICONERROR, SW_RESTORE, SW_SHOWNORMAL},
@@ -101,6 +101,9 @@ pub fn wait_for_release(hotkey: &str) {
     }
 }
 
+/// The keys stay down for a moment here: if they come up at once, the game misses that Alt is up, and its card stays open.
+const HOLD: (u16, bool) = (0, false);
+
 /// One Ctrl+Alt+C: the game copies the item under the mouse, with the details of each modifier.
 fn send_copy() {
     let (ctrl, alt) = (is_down(VK_CONTROL), is_down(VK_MENU));
@@ -111,7 +114,7 @@ fn send_copy() {
     if !alt {
         keys.push((VK_MENU, false));
     }
-    keys.extend([(b'C' as u16, false), (b'C' as u16, true)]);
+    keys.extend([(b'C' as u16, false), HOLD, (b'C' as u16, true)]);
     if !alt {
         keys.push((VK_MENU, true));
     }
@@ -119,7 +122,12 @@ fn send_copy() {
         keys.push((VK_CONTROL, true));
     }
     for (key, up) in keys {
-        let ki = KEYBDINPUT { wVk: key, wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dwExtraInfo: 0 };
+        if (key, up) == HOLD {
+            sleep(Duration::from_millis(100));
+            continue;
+        }
+        let scan = unsafe { MapVirtualKeyW(u32::from(key), MAPVK_VK_TO_VSC) } as u16;
+        let ki = KEYBDINPUT { wVk: key, wScan: scan, dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dwExtraInfo: 0 };
         let input = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } };
         unsafe { SendInput(1, &input, size_of::<INPUT>() as i32) };
     }
