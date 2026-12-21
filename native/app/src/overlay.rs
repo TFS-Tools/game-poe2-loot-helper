@@ -483,6 +483,7 @@ impl Overlay {
                 bars: c.bars.iter().map(|y| (y - area.y) / k).collect(),
                 row: c.row / k,
                 head: (c.head - area.y) / k,
+                gone: content.needs_mouse() && self.visible && !self.through,
             }),
             None => {
                 let saved = state.stored.settings.overlay_position.filter(|_| stays).map(|p| (p.x as f32, p.y as f32));
@@ -530,6 +531,7 @@ impl Overlay {
         let on = on && std::env::var_os("LOOT_HELPER_TEST").is_none();
         if self.through != on {
             self.through = on;
+            self.dirty |= self.content.as_ref().is_some_and(Content::needs_mouse);
             unsafe {
                 let style = GetWindowLongPtrW(self.window, GWL_EXSTYLE);
                 let flag = WS_EX_TRANSPARENT as isize;
@@ -541,6 +543,7 @@ impl Overlay {
     fn act(&mut self, action: card::Action) {
         match action {
             card::Action::Close => self.hide(),
+            card::Action::Pick(slot) => self.core.pick_slot(&slot),
             card::Action::Equip(slot) => self.core.equip(&slot),
             card::Action::Search(slot) => self.core.weighted_search(&slot),
             card::Action::OpenApp => win::show_window(win::find_window(crate::TITLE)),

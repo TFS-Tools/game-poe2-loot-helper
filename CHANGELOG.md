@@ -17,6 +17,10 @@
   the box, or take two rows.
 
 **Added**
+- Item check: the worn item is now next to the small box, painted like in the game. Equal modifiers are in the same row
+  as on the checked item; what you lose is below, in the row of its effect.
+- Item check: if an item fits more than one filled slot (rings, main hand and off hand, both weapon sets, charms,
+  jewels), the app first asks which item to compare it with. Weapons of the other set are calculated with that set.
 - Right-click menu with Cut, Copy and Paste in the text boxes for the links and the font file.
 
 **Changed**

@@ -3,7 +3,7 @@ mod files;
 pub mod pobfile;
 pub mod store;
 
-use base::types::{Comparison, EffectsPart, EquipRecord, Overview, SkillChange};
+use base::types::{Comparison, EffectsPart, EquipRecord, FilledSlots, Overview, SkillChange};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::{
@@ -136,6 +136,15 @@ impl Engine {
 
     pub fn compare(&self, item_text: &str) -> Result<(Comparison, u64), String> {
         self.request("compare", json!({"itemText": item_text}))
+    }
+
+    /// Only in this slot, also in one of the weapon set that is not active.
+    pub fn compare_in(&self, item_text: &str, slot: &str) -> Result<(Comparison, u64), String> {
+        self.request("compare", json!({"itemText": item_text, "slot": slot}))
+    }
+
+    pub fn filled_slots(&self, item_text: &str) -> Result<FilledSlots, String> {
+        Ok(self.request("slots", json!({"itemText": item_text}))?.0)
     }
 
     pub fn equip(&self, slot: &str, item_text: &str) -> Result<Overview, String> {

@@ -73,10 +73,23 @@ pub struct Check {
     pub equipping: bool,
     /// Text of the trade search link after a click.
     pub search_note: Option<String>,
+    /// The worn item of the first verdict.
+    pub worn: Option<ItemInfo>,
+    /// The user has picked the slot with the mouse, so the game does not show its card any more.
+    pub picked: bool,
+}
+
+/// The item fits more than one filled slot: which one does the user mean?
+#[derive(Clone, Debug)]
+pub struct Choice {
+    pub item: ItemInfo,
+    pub text: String,
+    pub slots: Vec<Jewel>,
 }
 
 #[derive(Clone, Debug)]
 pub enum Content {
+    Choose(Box<Choice>),
     /// A message, perhaps about an item: its text and rarity.
     Error(String, Option<(String, Rarity)>),
     Check(Box<Check>),
@@ -88,6 +101,16 @@ impl Content {
         match self {
             Content::Error(_, item) => item.as_ref().map(|(t, r)| (t.as_str(), *r)),
             Content::Check(c) => Some((&c.text, c.item.rarity)),
+            Content::Choose(c) => Some((&c.text, c.item.rarity)),
+        }
+    }
+
+    /// The mouse had to leave the item for the boxes, and with it the game's card is gone.
+    pub fn needs_mouse(&self) -> bool {
+        match self {
+            Content::Error(..) => false,
+            Content::Check(c) => c.picked,
+            Content::Choose(_) => true,
         }
     }
 }
@@ -673,6 +696,16 @@ impl Core {
 
     /// The hotkey: one press = one check.
     pub fn item_check(self: &Arc<Self>, text: Option<String>) {
+        self.check(text, None);
+    }
+
+    /// The answer to `Content::Choose`.
+    pub fn pick_slot(self: &Arc<Self>, slot: &str) {
+        let Some(Content::Choose(c)) = self.content.lock().unwrap().clone() else { return };
+        self.check(Some(c.text), Some(slot.into()));
+    }
+
+    fn check(self: &Arc<Self>, text: Option<String>, slot: Option<String>) {
         if self.checking.swap(true, SeqCst) {
             return;
         }
@@ -680,11 +713,12 @@ impl Core {
         thread::spawn(move || {
             let run = core.check_run.fetch_add(1, SeqCst) + 1;
             let text = crate::lines::without_notice(&text.unwrap_or_else(|| win::read_item_text(&log)));
-            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| core.judge(&text)));
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| core.judge(&text, slot.as_deref())));
             // The next press may come while the effects of single modifiers are still being calculated.
             core.checking.store(false, SeqCst);
             match res.unwrap_or_else(|_| Err(Stop::Problem("Something went wrong. Try it again.".into()))) {
-                Ok(slot) => core.add_effects(run, &text, &slot),
+                Ok(Some(slot)) => core.add_effects(run, &text, &slot),
+                Ok(None) => {}
                 Err(Stop::Problem(e)) => {
                     log(&format!("item check: {e}"));
                     core.show(Content::Error(e, None));
@@ -705,8 +739,8 @@ impl Core {
         });
     }
 
-    /// Shows the verdict; returns the slot it is mainly about.
-    fn judge(&self, text: &str) -> Result<String, Stop> {
+    /// Shows the verdict; returns the slot it is mainly about. None: the user must pick one first.
+    fn judge(&self, text: &str, picked: Option<&str>) -> Result<Option<String>, Stop> {
         if !looks_like_item(text) {
             return Err(Stop::NothingToCheck("no item at the mouse".into()));
         }
@@ -714,14 +748,27 @@ impl Core {
         let Some(ov) = &state.overview else {
             return Err(Stop::Problem("No build loaded yet. Open the Loot Helper and load your character first.".into()));
         };
-        let (cmp, ms) = self.engine.compare(text).map_err(|e| {
+        let problem = |e: String| {
             // Currency, gems, maps …: PoB has no item base for them.
             if !e.contains("does not know this item base") {
                 return Stop::Problem(e);
             }
             let class = text.lines().find_map(|l| l.strip_prefix("Item Class: ")).unwrap_or("unknown").trim();
             Stop::NothingToCheck(format!("not equipment ({class})"))
-        })?;
+        };
+        if picked.is_none() {
+            let filled = self.engine.filled_slots(text).map_err(problem)?;
+            if filled.slots.len() > 1 {
+                log(&format!("item check: {} fits {} filled slots", filled.item.name, filled.slots.len()));
+                self.show(Content::Choose(Box::new(Choice { item: filled.item, text: text.into(), slots: filled.slots })));
+                return Ok(None);
+            }
+        }
+        let (cmp, ms) = match picked {
+            Some(slot) => self.engine.compare_in(text, slot),
+            None => self.engine.compare(text),
+        }
+        .map_err(problem)?;
         if cmp.slots.is_empty() && text.lines().any(|l| l.trim() == "Item Class: Jewels") {
             return Err(Stop::AboutItem("There is no jewel in your passive tree to compare with.".into(), cmp.item.rarity));
         }
@@ -737,16 +784,27 @@ impl Core {
         let fits = verdicts.iter().map(|v| logic::targets::fit_for_slot(state.target.as_deref()?, &v.slot, &cmp.item)).collect();
         let slot = verdicts[0].slot.clone();
         log(&format!("item check: {} in {ms} ms", cmp.item.name));
-        self.show(Content::Check(Box::new(Check {
+        let content = Content::Check(Box::new(Check {
+            worn: ov.worn(&slot).cloned(),
+            picked: picked.is_some(),
             item: cmp.item,
             text: text.into(),
             verdicts,
-            main_skill: ov.main_skill.clone(),
+            main_skill: cmp.main_skill.or(ov.main_skill.clone()),
             fits,
             effects: ItemEffects { slot: slot.clone(), pending: true, ..Default::default() },
             ..Default::default()
-        })));
-        Ok(slot)
+        }));
+        if picked.is_none() {
+            self.show(content);
+        } else {
+            // The boxes stay where they are: the game's card is not there any more.
+            *self.content.lock().unwrap() = Some(content.clone());
+            if let Some(o) = self.overlay.get() {
+                o.update(content);
+            }
+        }
+        Ok(Some(slot))
     }
 
     /// Adds what each modifier and skill changes, step by step; the verdict is already on screen.

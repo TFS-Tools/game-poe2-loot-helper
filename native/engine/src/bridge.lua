@@ -139,8 +139,55 @@ local function properties(item)
 	return res
 end
 
+-- The same values as rows of the item card: "Armour: 241", "Physical Damage: 12-35".
+local function propertyRows(item)
+	local rows = {}
+	local function add(name, v, unit)
+		if type(v) == "number" and v > 0 then
+			rows[#rows + 1] = name .. ": " .. tostring(round(v, 2)) .. (unit or "")
+		end
+	end
+	local weapon = item.weaponData and item.weaponData[1]
+	if weapon then
+		local function range(e)
+			local low, high = weapon[e .. "Min"] or 0, weapon[e .. "Max"] or 0
+			return high > 0 and round(low, 0) .. "-" .. round(high, 0) or nil
+		end
+		local elements, last = {}, nil
+		for _, e in ipairs({ "Fire", "Cold", "Lightning" }) do
+			if range(e) then
+				elements[#elements + 1], last = range(e), e
+			end
+		end
+		if range("Physical") then
+			rows[#rows + 1] = "Physical Damage: " .. range("Physical")
+		end
+		if #elements > 0 then
+			-- With more than one element the game has one row for all.
+			rows[#rows + 1] = (#elements == 1 and last or "Elemental") .. " Damage: " .. table.concat(elements, ", ")
+		end
+		if range("Chaos") then
+			rows[#rows + 1] = "Chaos Damage: " .. range("Chaos")
+		end
+		add("Critical Hit Chance", weapon.CritChance, "%")
+		add("Attacks per Second", weapon.AttackRate)
+		add("Reload Time", weapon.ReloadTime)
+	end
+	local armour = item.base and item.base.armour and item.armourData
+	if armour then
+		add("Block Chance", armour.BlockChance, "%")
+		add("Armour", armour.Armour)
+		add("Evasion Rating", armour.Evasion)
+		add("Energy Shield", armour.EnergyShield)
+		add("Runic Ward", armour.Ward)
+	end
+	add("Spirit", item.spiritValue)
+	return rows
+end
+
 local function describeItem(item)
 	return {
+		propertyRows = propertyRows(item),
 		properties = properties(item),
 		name = item.name,
 		title = item.title,
@@ -552,26 +599,93 @@ function handlers.equip(req)
 	return overview()
 end
 
--- Compares an item (game copy text) against what is equipped, in every slot it fits.
+local function activeWeaponSet()
+	return build.calcsTab.mainEnv and build.calcsTab.mainEnv.weaponSet or 1
+end
+
+-- What the calculator needs for a slot of the weapon set that is not active: that set, with the main skill, or
+-- with the best skill of that set if the main skill belongs to the other one. Also returns the skill.
+local function contextOf(slot)
+	local function skillOf(index)
+		local group = build.skillsTab.socketGroupList[index]
+		local skills = group and group.displaySkillList or {}
+		return skills[group and group.mainActiveSkill or 1] or skills[1]
+	end
+	local set = slot.weaponSet
+	if not set or set == activeWeaponSet() then
+		return {}, build.calcsTab.mainEnv and build.calcsTab.mainEnv.player.mainSkill
+	end
+	local index = build.mainSocketGroup
+	local group = build.skillsTab.socketGroupList[index]
+	if not group or group["set" .. set] == false then
+		for _, s in ipairs(skillDps()) do
+			local g = build.skillsTab.socketGroupList[s.group]
+			if g["set" .. set] ~= false then
+				index = s.group
+				if not plainAttack(g) then
+					break
+				end
+			end
+		end
+	end
+	return { weaponSet = set, mainSocketGroup = index }, skillOf(index)
+end
+
+local function with(context, more)
+	for k, v in pairs(context) do
+		more[k] = v
+	end
+	return more
+end
+
+-- Can this item go into this slot now?
+local function fits(item, slotName, slot)
+	local itemsTab = build.itemsTab
+	-- Of the jewel sockets only those of the passive tree with a jewel in them.
+	local inUse = not isJewelSlot(slotName)
+		or itemsTab.items[slot.selItemId] ~= nil and (not slot.nodeId or build.spec.allocNodes[slot.nodeId] ~= nil)
+	return itemsTab:IsItemValidForSlot(item, slotName) and not slot.inactive and inUse
+		and (slot.weaponSet or not slot.shown or slot.shown())
+end
+
+-- The filled slots of both weapon sets that an item fits.
+function handlers.slots(req)
+	local item = parseItem(req.itemText)
+	local itemsTab = build.itemsTab
+	local res = {}
+	for _, slot in ipairs(itemsTab.orderedSlots) do
+		local worn = itemsTab.items[slot.selItemId]
+		if worn and fits(item, slot.slotName, slot) then
+			res[#res + 1] = { slot = slot.slotName, item = describeItem(worn) }
+		end
+	end
+	return { item = describeItem(item), slots = res }
+end
+
+-- Compares an item (game copy text) against what is equipped: in one slot, or in every slot it fits.
 function handlers.compare(req)
 	local item = parseItem(req.itemText)
 
 	local itemsTab = build.itemsTab
 	local calcFunc, base = calculator()
-	local weaponSet = build.calcsTab.mainEnv and build.calcsTab.mainEnv.weaponSet or 1
+	local weaponSet = activeWeaponSet()
+	local context, skill = {}, nil
+	if req.slot then
+		local slot = itemsTab.slots[req.slot]
+		if not slot then
+			error("unknown slot " .. tostring(req.slot), 0)
+		end
+		context, skill = contextOf(slot)
+		if context.weaponSet then
+			base = calcFunc(with(context, {}))
+		end
+	end
 	local before = pickStats(base)
 	local results, overrides = {}, {}
-	-- Of the jewel sockets only those of the passive tree with a jewel in them.
-	local function inUse(slotName, slot)
-		return not isJewelSlot(slotName)
-			or itemsTab.items[slot.selItemId] ~= nil and (not slot.nodeId or build.spec.allocNodes[slot.nodeId] ~= nil)
-	end
 	for slotName, slot in pairs(itemsTab.slots) do
-		if itemsTab:IsItemValidForSlot(item, slotName) and not slot.inactive and inUse(slotName, slot)
-			and (not slot.weaponSet or slot.weaponSet == weaponSet)
-			and (slot.weaponSet or not slot.shown or slot.shown()) then
+		if fits(item, slotName, slot) and (req.slot and slotName == req.slot or not req.slot and (not slot.weaponSet or slot.weaponSet == weaponSet)) then
 			local current = itemsTab.items[slot.selItemId]
-			local after = pickStats(calcFunc({ repSlotName = slotName, repItem = item }, req.fullDps))
+			local after = pickStats(calcFunc(with(context, { repSlotName = slotName, repItem = item }), req.fullDps))
 			local delta = {}
 			for k, v in pairs(after) do
 				if before[k] and v ~= before[k] then
@@ -585,16 +699,17 @@ function handlers.compare(req)
 				after = after,
 				delta = delta,
 			}
-			overrides[#overrides + 1] = { repSlotName = slotName, repItem = item }
+			overrides[#overrides + 1] = with(context, { repSlotName = slotName, repItem = item })
 		end
 	end
 	-- Basic and advanced damage: the build as it is, then with the item in each slot.
-	overrides[#overrides + 1] = {}
+	overrides[#overrides + 1] = with(context, {})
 	local ok, both = pcall(damages, overrides)
 	for i, r in ipairs(results) do
 		r.damage = ok and both[i] or nil
 	end
-	return { item = describeItem(item), slots = results, before = before, damage = ok and both[#overrides] or nil }
+	local effect = skill and skill.activeEffect and skill.activeEffect.grantedEffect
+	return { item = describeItem(item), slots = results, before = before, mainSkill = effect and effect.name or nil, damage = ok and both[#overrides] or nil }
 end
 
 -- What each mod of an item does: the character's numbers with the item, and again without each of its
@@ -606,7 +721,7 @@ function handlers.effects(req)
 	if not slot then
 		error("unknown slot " .. tostring(req.slot), 0)
 	end
-	local mainSkill = build.calcsTab.mainEnv and build.calcsTab.mainEnv.player.mainSkill
+	local context, mainSkill = contextOf(slot)
 	local types = mainSkill and mainSkill.skillTypes or {}
 	local res = {
 		full = {},
@@ -626,7 +741,7 @@ function handlers.effects(req)
 	local calcFunc = calculator()
 	local raw = item.raw
 	local function calc()
-		local stats = pickStats(calcFunc({ repSlotName = req.slot, repItem = item }))
+		local stats = pickStats(calcFunc(with(context, { repSlotName = req.slot, repItem = item })))
 		-- For a weapon that the main skill cannot use.
 		local weapon = item.weaponData and item.weaponData[1]
 		stats.WeaponDPS = weapon and round(weapon.TotalDPS, 2) or nil

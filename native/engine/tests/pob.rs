@@ -97,6 +97,25 @@ fn calculates_like_path_of_building() {
     let other = part.mods[part.mods.len() - 3].other.clone().unwrap();
     assert!(other.name == "Arc" && other.full > other.without + 10.0, "{other:?}");
 
+    // Slots to choose from: both rings, and the weapons of both sets; one helmet only.
+    let (ov, _) = engine.load(&xml, &[]).unwrap();
+    let slots = |text: &str| engine.filled_slots(text).unwrap().slots.into_iter().map(|s| s.slot).collect::<Vec<_>>();
+    assert_eq!(slots(ring), ["Ring 1", "Ring 2"]);
+    assert_eq!(slots(&ov.worn("Helmet").unwrap().raw), ["Helmet"]);
+    assert!(slots(spear).contains(&"Weapon 1".into()) && slots(spear).contains(&"Weapon 1 Swap".into()), "{:?}", slots(spear));
+    // The worn weapon of each set against itself: no change. Only the asked slot is in the answer.
+    for slot in ["Weapon 1", "Weapon 1 Swap", "Ring 2"] {
+        let worn = ov.worn(slot).unwrap();
+        let (cmp, _) = engine.compare_in(&worn.raw, slot).unwrap();
+        assert!(cmp.slots.len() == 1 && cmp.slots[0].slot == slot && cmp.slots[0].delta == Default::default(), "{slot}: {:?}", cmp.slots[0].delta);
+        assert!(cmp.main_skill.is_some());
+        // Another weapon changes something, also in the set that is not active.
+        if slot != "Ring 2" {
+            assert_ne!(engine.compare_in(spear, slot).unwrap().0.slots[0].delta, Default::default(), "{slot}");
+            assert!(worn.property_rows.iter().any(|r| r.starts_with("Attacks per Second: ")), "{:?}", worn.property_rows);
+        }
+    }
+
     let (query, ms) = engine.request::<serde_json::Value>("upgradeQuery", json!({"slot": "Boots", "dpsWeight": 0.5, "ehpWeight": 0.5})).unwrap();
     println!("upgrade query {ms} ms");
     assert!(query["mods"].as_array().unwrap().len() > 5);

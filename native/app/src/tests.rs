@@ -222,7 +222,7 @@ fn bottom_row_fits(core: &Arc<Core>) {
     let mut raster = Raster::default();
     for width in [200.0, 300.0, 340.0, 380.0, 420.0, 520.0] {
         let rect = Rect::from_min_size(egui::pos2(500.0, 100.0), vec2(width, 200.0));
-        let spot = card::Spot::Card(card::Card { rect, rows: vec![None; 2], properties: vec![None], bars: vec![], row: 20.0, head: 50.0 });
+        let spot = card::Spot::Card(card::Card { rect, rows: vec![None; 2], properties: vec![None], bars: vec![], row: 20.0, head: 50.0, gone: false });
         let mut height = 300.0;
         let picture = crate::overlay::render(&ctx, &mut raster, &content, &theme, None, &spot, 1.0, (1280.0, 1000.0), &mut height, vec![]);
         if let Some(dir) = std::env::var_os("LOOT_HELPER_SHOTS") {
@@ -293,8 +293,27 @@ fn overlay_in_game_pictures() {
         let mouse: Vec<f32> = mouse.trim().split(',').map(|n| n.parse().unwrap()).collect();
         core.item_check(Some(text.clone()));
         let done = || matches!(&*core.content.lock().unwrap(), Some(crate::core::Content::Check(c)) if c.text == text && !c.effects.pending) || matches!(&*core.content.lock().unwrap(), Some(crate::core::Content::Error(_, Some(i))) if i.0 == text);
-        until("effects", done);
-        let content = core.content.lock().unwrap().clone().unwrap();
+        let choice = || match &*core.content.lock().unwrap() {
+            Some(crate::core::Content::Choose(c)) if c.text == text => Some(c.slots.iter().map(|s| s.slot.clone()).collect::<Vec<_>>()),
+            _ => None,
+        };
+        until("effects", || done() || choice().is_some());
+        let mut contents = Vec::new();
+        for slot in choice().unwrap_or_default() {
+            contents.push(core.content.lock().unwrap().clone().unwrap());
+            core.pick_slot(&slot);
+            until("effects of the picked slot", done);
+            contents.push(core.content.lock().unwrap().clone().unwrap());
+            if contents.len() == 4 {
+                break;
+            }
+            core.item_check(Some(text.clone()));
+            until("the question again", || choice().is_some());
+        }
+        if contents.is_empty() {
+            contents.push(core.content.lock().unwrap().clone().unwrap());
+        }
+        for (number, content) in contents.into_iter().enumerate() {
 
         let unit = h as f32 / pictures::SMALL_HEIGHT as f32;
         let small = pictures::Small {
@@ -323,6 +342,7 @@ fn overlay_in_game_pictures() {
             bars: found.bars.iter().map(|y| at(*y)).collect(),
             row: at(found.row),
             head: at(found.head),
+            gone: content.needs_mouse(),
         });
         let started = Instant::now();
         let p = crate::overlay::render(&ctx, &mut raster, &content, &theme, Some(&art), &spot, scale, (w as f32, h as f32), &mut 300.0, vec![]);
@@ -340,7 +360,7 @@ fn overlay_in_game_pictures() {
                 }
             }
         }
-        std::fs::write(file.with_extension("bmp"), bmp(&all, w, h)).unwrap();
+        std::fs::write(file.with_extension(if number == 0 { "bmp".to_string() } else { format!("{number}.bmp") }), bmp(&all, w, h)).unwrap();
         let crate::core::Content::Check(check) = &content else { continue };
         if check.item.two_handed {
             // The character page shows it faintly in the off hand too.
@@ -352,6 +372,7 @@ fn overlay_in_game_pictures() {
             screen.app.shown_set = Some(if check.verdicts[0].slot.ends_with("Swap") { 2 } else { 1 });
             screen.settle();
             screen.save("two-handed");
+        }
         }
     }
 }

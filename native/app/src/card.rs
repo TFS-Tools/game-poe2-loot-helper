@@ -1,15 +1,16 @@
 //! What the overlay shows for a checked item, in the look of the game's item cards: a side box with the effect of
 //! each modifier, in the same rows as on the game's card, and changed resistances, defences and attributes; and a wide
-//! box above or below the card with verdict, damage, life, mana and warnings.
+//! box above or below the card with verdict, damage, life, mana and warnings. Behind the side box: the worn item,
+//! with its modifiers in the rows of the same modifiers on the card.
 use crate::{
-    core::{Check, Content},
+    core::{Check, Choice, Content},
     lines::{card_lines, lines_of, property_lines, same_kind},
     place::{around, Rect as Area},
     theme::{fade, game, Theme},
     widgets::{btn, icon_btn, Kind},
 };
 use base::{
-    types::{Change, Fit, ModEffect, Rarity, SlotVerdict, VerdictKind},
+    types::{Change, Fit, ItemInfo, ModEffect, Rarity, SlotVerdict, VerdictKind},
     util::{compact, fmt},
 };
 use eframe::egui::{self, pos2, text::LayoutJob, vec2, Align, Align2, Color32, Context, CornerRadius, Galley, Layout, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind, TextFormat, TextureHandle, Ui, UiBuilder, Vec2};
@@ -29,6 +30,8 @@ const ROW: f32 = 19.0;
 
 pub enum Action {
     Close,
+    /// Compare with the item in this slot.
+    Pick(String),
     Equip(String),
     Search(String),
     OpenApp,
@@ -48,6 +51,8 @@ pub struct Card {
     pub row: f32,
     /// Lower edge of the title bar.
     pub head: f32,
+    /// The game does not show it any more: it is painted here again.
+    pub gone: bool,
 }
 
 pub enum Spot {
@@ -265,7 +270,11 @@ fn amount(c: &Change) -> String {
     format!("{} {}{n}{} {}", if c.good { "▲" } else { "▼" }, sign(c.delta), c.unit, c.label)
 }
 
-// ---------- The two boxes ----------
+/// Room for the side box and the worn item, and the narrowest worn item.
+const BOTH: f32 = 430.0;
+const WORN: f32 = 230.0;
+
+// ---------- The boxes ----------
 
 /// `wide_height`: height of the wide box, from the last time; a box above the card must know it before it is drawn.
 pub fn show(ui: &mut Ui, content: &Content, t: &Theme, art: Option<&Art>, spot: &Spot, wide_height: &mut f32) -> Shown {
@@ -287,8 +296,21 @@ pub fn show(ui: &mut Ui, content: &Content, t: &Theme, art: Option<&Art>, spot: 
         Spot::Card(card) => {
             let area = |r: Rect| Area { x: r.left(), y: r.top(), w: r.width(), h: r.height() };
             let room = around(area(card.rect), area(screen), GAP);
+            if let (true, Some(item)) = (card.gone, shown_item(content)) {
+                res.parts.push(checked_item(ui, card, item, &s));
+            }
             if let Some(c) = check {
-                res.parts.extend(side_box(ui, card, &Side::new(card, c, net.clone(), ready), room.left, room.width, &s));
+                let side = Side::new(card, c, net.clone(), ready);
+                let worn = c.worn.as_ref().filter(|_| room.width >= BOTH).map(|w| (w, Worn::new(card, c, w, &side)));
+                let own = if worn.is_some() { WORN + GAP } else { 0.0 };
+                let shown = side_box(ui, card, &side, worn.as_ref().map(|w| &w.1), room.left, room.width - own, &s);
+                res.parts.extend(shown.as_ref().map(|b| b.rect));
+                if let Some((item, worn)) = worn {
+                    let look = Style::new(t, art, item.rarity);
+                    let used = shown.as_ref().map_or(0.0, |b| b.rect.width() + GAP);
+                    let slot = c.verdicts.first().map_or(String::new(), |v| slot_name(&v.slot));
+                    res.parts.push(worn_box(ui, card, item, &worn, &slot, shown.as_ref(), room.left, (used, room.width - used), ready, &look));
+                }
             }
             let width = card.rect.width().max(MIN_WIDTH);
             let x = (card.rect.center().x - width / 2.0).min(screen.right() - width).max(screen.left());
@@ -335,6 +357,8 @@ struct Side {
     modifiers: Option<(f32, f32)>,
     /// Without a row on the card: the lost modifiers.
     others: Vec<ModEffect>,
+    /// The first of `others` that belongs to the worn item.
+    lost: usize,
     ready: bool,
 }
 
@@ -342,7 +366,7 @@ impl Side {
     fn new(card: &Card, c: &Check, net: Net, ready: bool) -> Self {
         let lines = card_lines(&c.text);
         let found = lines_of(net.rows.iter().map(|m| m.text.as_str()), &lines);
-        let mut side = Side { rows: Vec::new(), modifiers: None, others: Vec::new(), ready };
+        let mut side = Side { rows: Vec::new(), modifiers: None, others: Vec::new(), lost: 0, ready };
         for (m, line) in net.rows.into_iter().zip(found) {
             match line.and_then(|i| row_place(card, &lines, i)) {
                 Some(y) => {
@@ -358,12 +382,11 @@ impl Side {
             }
         }
         side.rows.retain(|r| !r.1.changes.is_empty());
-        let names: Vec<String> = property_lines(&c.text).iter().map(|l| l.split(':').next().unwrap_or(l).to_lowercase()).collect();
+        side.others.retain(|m| !m.changes.is_empty());
+        side.lost = side.others.len();
+        let names = property_names(&property_lines(&c.text));
         for change in c.verdicts.first().iter().flat_map(|v| &v.properties) {
-            let row = |name: &str| names.iter().position(|n| n == name).and_then(|i| card.properties.get(i).copied().flatten());
-            // With more than one element the game has one row for all.
-            let element = ["Fire Damage", "Cold Damage", "Lightning Damage"].contains(&change.key.as_str());
-            match row(&change.key.to_lowercase()).or_else(|| row("elemental damage").filter(|_| element)) {
+            match property_place(card, &names, &change.key) {
                 Some(y) => match side.rows.iter_mut().find(|r| r.0 == y) {
                     Some((_, m)) => m.changes.push(change.clone()),
                     None => side.rows.push((y, property(String::new(), change))),
@@ -374,6 +397,70 @@ impl Side {
         side.others.extend(net.lost);
         side.others.retain(|m| !m.changes.is_empty());
         side
+    }
+}
+
+/// "Armour: 241" → "Armour".
+fn property_names(lines: &[String]) -> Vec<String> {
+    lines.iter().map(|l| l.split(':').next().unwrap_or(l).trim().into()).collect()
+}
+
+const ELEMENTS: [&str; 4] = ["Elemental Damage", "Fire Damage", "Cold Damage", "Lightning Damage"];
+
+/// Middle of the row of this property on the card. With more than one element the game has one row for all.
+fn property_place(card: &Card, names: &[String], name: &str) -> Option<f32> {
+    let row = |i: Option<usize>| card.properties.get(i?).copied().flatten();
+    let all = |n: &String| ELEMENTS.contains(&n.as_str()) && (n == ELEMENTS[0] || name == ELEMENTS[0]);
+    row(names.iter().position(|n| n.eq_ignore_ascii_case(name))).or_else(|| row(names.iter().position(all)).filter(|_| ELEMENTS.contains(&name)))
+}
+
+/// Where a line of the worn item goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Place {
+    /// Next to the same modifier of the card.
+    Row(f32),
+    /// Next to this one of `Side::others`: what goes missing.
+    Lost(usize),
+    /// Below all others.
+    Rest,
+}
+
+/// The lines of the worn item in the order of the card.
+struct Worn {
+    /// Text, whether it is a property, and place.
+    lines: Vec<(String, bool, Place)>,
+}
+
+impl Worn {
+    fn new(card: &Card, c: &Check, item: &ItemInfo, side: &Side) -> Self {
+        let on_card = card_lines(&c.text);
+        let names = property_names(&property_lines(&c.text));
+        let own = property_names(&item.property_rows);
+        let mods = || item.mods.iter().map(|m| m.text.as_str());
+        let places = own.iter().map(|n| property_place(card, &names, n)).chain(lines_of(mods(), &on_card).into_iter().map(|i| row_place(card, &on_card, i?)));
+        let mut lines: Vec<(String, bool, Place)> = Vec::new();
+        let texts = item.property_rows.iter().map(|t| (t.clone(), true)).chain(mods().map(|t| (t.to_string(), false)));
+        for ((text, property), place) in texts.zip(places) {
+            // Two modifiers of one kind have one row on the card.
+            let free = |y: f32| !lines.iter().any(|l| matches!(l.2, Place::Row(o) if (o - y).abs() < card.row * 0.5));
+            let place = place.filter(|y| free(*y)).map_or(Place::Rest, Place::Row);
+            lines.push((text, property, place));
+        }
+        // What the worn item alone has.
+        let open: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].2 == Place::Rest).collect();
+        let lost: Vec<(usize, &str)> = side.others.iter().enumerate().skip(side.lost).map(|(i, m)| (i, m.text.as_str())).collect();
+        let texts: Vec<String> = lost.iter().map(|l| l.1.to_string()).collect();
+        let wanted: Vec<String> = open.iter().map(|&i| if i < own.len() { own[i].clone() } else { lines[i].0.clone() }).collect();
+        for (&line, other) in open.iter().zip(lines_of(wanted.iter().map(String::as_str), &texts)) {
+            if let Some(o) = other {
+                lines[line].2 = Place::Lost(lost[o].0);
+            }
+        }
+        Worn { lines }
+    }
+
+    fn names(&self, other: usize) -> bool {
+        self.lines.iter().any(|l| l.2 == Place::Lost(other))
     }
 }
 
@@ -394,8 +481,9 @@ fn amounts(ui: &Ui, m: &ModEffect, size: f32, below: Option<Align>, s: &Style) -
 }
 
 /// As high as the game's card: each property and modifier at the height of its row on the card; below a bar, what is
-/// not on the card, such as the lost modifiers. None: nothing changes.
-fn side_box(ui: &Ui, card: &Card, side: &Side, left: bool, room: f32, s: &Style) -> Option<Rect> {
+/// not on the card, such as the lost modifiers. A lost modifier that the worn item shows next to it has no name here.
+/// None: nothing changes.
+fn side_box(ui: &Ui, card: &Card, side: &Side, worn: Option<&Worn>, left: bool, room: f32, s: &Style) -> Option<SideBox> {
     if side.ready && side.rows.is_empty() && side.others.is_empty() {
         return None;
     }
@@ -405,6 +493,8 @@ fn side_box(ui: &Ui, card: &Card, side: &Side, left: bool, room: f32, s: &Style)
 
     // Smaller text until everything has room.
     let edge = if left { Align::Max } else { Align::Min };
+    let far = if left { Align::Min } else { Align::Max };
+    let beside = |i: usize| worn.is_some_and(|w| w.names(i));
     let mut k = 1.0;
     let (rows, others, wide, end) = loop {
         let size = TEXT * k;
@@ -412,12 +502,16 @@ fn side_box(ui: &Ui, card: &Card, side: &Side, left: bool, room: f32, s: &Style)
         let others: Vec<_> = side
             .others
             .iter()
-            .map(|m| (p.layout(m.text.clone(), game(size), fade(s.muted, if m.dim { 0.6 } else { 1.0 }), 190.0 * k), amounts(ui, m, size, Some(edge), s)))
+            .enumerate()
+            .map(|(i, m)| {
+                let (name, edge) = if beside(i) { (String::new(), far) } else { (m.text.clone(), edge) };
+                (p.layout(name, game(size), fade(s.muted, if m.dim { 0.6 } else { 1.0 }), 190.0 * k), amounts(ui, m, size, Some(edge), s))
+            })
             .collect();
         let wide = rows
             .iter()
             .map(|g| g.size().x)
-            .chain(others.iter().map(|(a, b)| a.size().x + 18.0 + b.size().x))
+            .chain(others.iter().map(|(a, b)| if a.size().x > 0.0 { a.size().x + 18.0 } else { 0.0 } + b.size().x))
             .chain([160.0])
             .fold(0.0, f32::max);
         let mut end = last;
@@ -455,18 +549,161 @@ fn side_box(ui: &Ui, card: &Card, side: &Side, left: bool, room: f32, s: &Style)
     }
 
     let mut y = last;
+    let mut places = Vec::new();
     if !others.is_empty() {
         s.line_at(ui, pos2(whole.center().x, y + 5.0), width);
         y += 12.0;
-        for (name, value) in others {
-            let (a, b) = if left { (inner.left(), inner.right()) } else { (inner.right() - name.size().x, inner.left()) };
+        for (i, (name, value)) in others.into_iter().enumerate() {
+            let (a, b) = if beside(i) {
+                (inner.left(), if left { inner.left() } else { inner.right() })
+            } else if left { (inner.left(), inner.right()) } else { (inner.right() - name.size().x, inner.left()) };
             let height = name.size().y.max(value.size().y);
             p.galley(pos2(b, y + (height - value.size().y) / 2.0), value, s.muted);
             p.galley(pos2(a, y), name, s.muted);
+            places.push(y + height / 2.0);
             y += height + 4.0;
         }
     }
-    Some(whole)
+    Some(SideBox { rect: whole, others: places, end: y, size: TEXT * k })
+}
+
+struct SideBox {
+    rect: Rect,
+    /// Middle of the row for each of `Side::others`.
+    others: Vec<f32>,
+    /// Below the last row.
+    end: f32,
+    /// Size of the text of `others`.
+    size: f32,
+}
+
+/// A line of a repainted item: middle, text, size and colour.
+struct Row {
+    y: f32,
+    text: String,
+    size: f32,
+    color: Color32,
+}
+
+/// An item as the game shows it: title bar, bars and rows.
+fn item_box(ui: &Ui, rect: Rect, head: f32, item: &ItemInfo, bars: &[f32], rows: &[Row], s: &Style) {
+    let head = Rect::from_min_max(rect.min, pos2(rect.right(), head));
+    s.back(ui, Rect::from_min_max(head.left_bottom(), rect.max));
+    let double = head.height() > (SINGLE_HEIGHT + DOUBLE_HEIGHT) / 2.0;
+    s.head(ui, head, double);
+    let room = head.width() - if double { 100.0 } else { 62.0 };
+    match &item.title {
+        Some(name) if double => {
+            title(ui, head.center() - vec2(0.0, 9.5), name, 17.0, s.name, room);
+            title(ui, head.center() + vec2(0.0, 10.0), &item.base, 17.0, s.name, room);
+        }
+        _ => title(ui, head.center(), item.title.as_ref().unwrap_or(&item.name), 17.0, s.name, room),
+    }
+    for y in bars {
+        s.line_at(ui, pos2(rect.center().x, *y), rect.width());
+    }
+    let room = rect.width() - 16.0;
+    for r in rows {
+        let g = ui.painter().layout_no_wrap(r.text.clone(), game(r.size), r.color);
+        // A little smaller if there is no room, and then cut with "…".
+        let mut job = LayoutJob::simple_singleline(r.text.clone(), game((r.size * room / g.size().x).clamp(r.size * 0.75, r.size)), r.color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        let g = ui.painter().layout_job(job);
+        ui.painter().galley(pos2(rect.center().x, r.y) - g.size() / 2.0, g, r.color);
+    }
+}
+
+fn row_size(card: &Card) -> f32 {
+    17.0f32.min(card.row * 0.78)
+}
+
+/// The item that the card belongs to.
+fn shown_item(content: &Content) -> Option<(&ItemInfo, &str)> {
+    match content {
+        Content::Error(..) => None,
+        Content::Check(c) => Some((&c.item, &c.text)),
+        Content::Choose(c) => Some((&c.item, &c.text)),
+    }
+}
+
+/// The checked item in the place of the game's card.
+fn checked_item(ui: &Ui, card: &Card, (item, text): (&ItemInfo, &str), s: &Style) -> Rect {
+    let lines = card_lines(text);
+    let size = row_size(card);
+    let properties = property_lines(text).into_iter().zip(&card.properties).filter_map(|(text, y)| Some(Row { y: (*y)?, text, size, color: s.text }));
+    let mut rows: Vec<Row> = properties.collect();
+    for (i, line) in lines.iter().enumerate() {
+        let Some(y) = row_place(card, &lines, i) else { continue };
+        // The game adds two modifiers of one kind together.
+        if !rows.iter().any(|r| (r.y - y).abs() < card.row * 0.5) {
+            rows.push(Row { y, text: pictures::without_ranges(line), size, color: lighter(s.t.rarity(Rarity::Magic), 0.2) });
+        }
+    }
+    item_box(ui, card.rect, card.head, item, &card.bars, &rows, s);
+    card.rect
+}
+
+/// The worn item behind the side box. `used`: width of the side box; `room`: what is left up to the edge of the screen.
+#[allow(clippy::too_many_arguments)]
+fn worn_box(ui: &Ui, card: &Card, item: &ItemInfo, worn: &Worn, slot: &str, side: Option<&SideBox>, left: bool, (used, room): (f32, f32), ready: bool, s: &Style) -> Rect {
+    let size = row_size(card);
+    let small = side.map_or(TEXT, |b| b.size);
+    let last = worn.lines.iter().filter_map(|l| if let Place::Row(y) = l.2 { Some(y + card.row / 2.0) } else { None });
+    let mut end = last.chain(side.map(|b| b.end)).chain([card.head + card.row * 1.6]).fold(0.0, f32::max);
+    let mut rows = Vec::new();
+    for (text, property, place) in &worn.lines {
+        let color = if *property { s.text } else { lighter(s.t.rarity(Rarity::Magic), 0.2) };
+        let (y, size) = match place {
+            Place::Row(y) => (*y, size),
+            Place::Lost(i) => match side.and_then(|b| b.others.get(*i)) {
+                Some(y) => (*y, small),
+                None => continue,
+            },
+            // What goes missing is not known yet.
+            Place::Rest if !ready => continue,
+            Place::Rest => {
+                end += small * 1.35;
+                (end - small * 0.6, small)
+            }
+        };
+        rows.push(Row { y, text: text.clone(), size, color });
+    }
+    let caption = card.head + card.row * 0.8;
+    if rows.iter().all(|r| (r.y - caption).abs() > card.row * 0.8) && card.bars.iter().all(|y| (y - caption).abs() > card.row * 0.6) {
+        rows.push(Row { y: caption, text: format!("Worn: {slot}"), size: TEXT, color: s.muted });
+    }
+    let wide = |r: &Row| ui.painter().layout_no_wrap(r.text.clone(), game(r.size), r.color).size().x;
+    let width = rows.iter().map(wide).fold(0.0, f32::max) + 28.0;
+    let width = width.max(WORN).min(card.rect.width().max(MIN_WIDTH) * 1.2).min(room).floor();
+    let x = if left { card.rect.left() - GAP - used - width } else { card.rect.right() + GAP + used };
+    let bottom = side.map_or(card.rect.bottom(), |b| b.rect.bottom()).max(end + 8.0).min(ui.max_rect().bottom());
+    let rect = Rect::from_min_max(pos2(x, card.rect.top()), pos2(x + width, bottom));
+    // The bar above the lost modifiers, as in the side box.
+    let lost = side.filter(|b| !b.others.is_empty() && worn.lines.iter().any(|l| matches!(l.2, Place::Lost(_)))).map(|b| b.others[0] - b.size * 0.6 - 7.0);
+    let bars: Vec<f32> = card.bars.iter().copied().chain(lost).collect();
+    item_box(ui, rect, card.head, item, &bars, &rows, s);
+    rect
+}
+
+/// The question which of the filled slots the user means.
+fn choose(ui: &mut Ui, c: &Choice, s: &Style, actions: &mut Vec<Action>) {
+    centered(ui, &[("Compare it with which item?".into(), s.text)], TEXT);
+    ui.add_space(2.0);
+    for worn in &c.slots {
+        let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 27.0), Sense::click());
+        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let (fill, line) = if r.hovered() { (s.t.hover(), s.t.accent_bright()) } else { (s.t.raised(), s.t.border()) };
+        ui.painter().rect(rect, s.t.small_radius(), fill, Stroke::new(1.0, line), StrokeKind::Inside);
+        let slot = slot_name(&worn.slot);
+        let slot = ui.painter().layout_no_wrap(format!("{}{}", slot[..1].to_uppercase(), &slot[1..]), game(TEXT - 1.0), s.muted);
+        let from = rect.left() + 10.0 + slot.size().x + 10.0;
+        ui.painter().galley(pos2(rect.left() + 10.0, rect.center().y - slot.size().y / 2.0), slot, s.muted);
+        let color = if worn.item.rarity == Rarity::Normal { s.text } else { s.t.rarity(worn.item.rarity) };
+        title(ui, pos2((from + rect.right() - 10.0) / 2.0, rect.center().y), worn.item.short_name(), TEXT, color, rect.right() - 10.0 - from);
+        if r.clicked() {
+            actions.push(Action::Pick(worn.slot.clone()));
+        }
+    }
 }
 
 fn wide_box(ui: &mut Ui, at: Rect, content: &Content, list: Option<&Net>, s: &Style, height: &mut f32, actions: &mut Vec<Action>) -> Rect {
@@ -477,6 +714,7 @@ fn wide_box(ui: &mut Ui, at: Rect, content: &Content, list: Option<&Net>, s: &St
     let room = at.width() - 110.0;
     match content {
         Content::Error(..) => title(ui, head.center(), "Item check", 19.0, s.name, room),
+        Content::Choose(_) => title(ui, head.center(), "Item check", 16.0, s.name, room),
         Content::Check(c) => {
             if let Some(v) = c.verdicts.first() {
                 title(ui, head.center() - vec2(0.0, 11.0), verdict_text(v.kind), 22.0, s.verdict(v.kind), room);
@@ -498,6 +736,7 @@ fn wide_box(ui: &mut Ui, at: Rect, content: &Content, list: Option<&Net>, s: &St
         match content {
             Content::Error(text, _) => centered(ui, &[(text.clone(), s.text)], TEXT),
             Content::Check(c) => check(ui, c, list, s, actions),
+            Content::Choose(c) => choose(ui, c, s, actions),
         }
     });
     *height = (out.content_size.y.min(inner.height()) + inner.top() - at.top() + 9.0).ceil();
@@ -843,7 +1082,24 @@ mod tests {
     }
 
     fn card(rows: &[Option<f32>]) -> Card {
-        Card { rect: Rect::from_min_max(pos2(100.0, 0.0), pos2(500.0, 400.0)), rows: rows.to_vec(), properties: Vec::new(), bars: Vec::new(), row: 20.0, head: 50.0 }
+        Card { rect: Rect::from_min_max(pos2(100.0, 0.0), pos2(500.0, 400.0)), rows: rows.to_vec(), properties: Vec::new(), bars: Vec::new(), row: 20.0, head: 50.0, gone: false }
+    }
+
+    #[test]
+    fn the_worn_item_takes_the_rows_of_the_card() {
+        let c = card(&[Some(100.0), Some(120.0)]);
+        let c = Card { properties: vec![Some(70.0)], ..c };
+        let text = "Item Class: X\nRarity: Rare\nA\nB\n--------\nArmour: 9\n--------\nItem Level: 1\n--------\n+5 to Armour\n+47(40-50) to maximum Life";
+        let line = |t: &str| base::types::ModLine { text: t.into(), ..Default::default() };
+        let worn = ItemInfo {
+            property_rows: vec!["Armour: 20".into(), "Evasion Rating: 7".into()],
+            mods: ["+9 to maximum Life", "+3 to maximum Life", "+30% to Fire Resistance", "Bonded: x"].map(line).to_vec(),
+            ..Default::default()
+        };
+        let other = |t: &str| ModEffect { text: t.into(), ..Default::default() };
+        let side = Side { rows: Vec::new(), modifiers: None, others: ["+9 to Strength", "Evasion Rating", "+30% to Fire Resistance"].map(other).to_vec(), lost: 1, ready: true };
+        let places: Vec<_> = Worn::new(&c, &Check { text: text.into(), ..Default::default() }, &worn, &side).lines.into_iter().map(|l| l.2).collect();
+        assert_eq!(places, [Place::Row(70.0), Place::Lost(1), Place::Row(120.0), Place::Rest, Place::Lost(2), Place::Rest]);
     }
 
     #[test]

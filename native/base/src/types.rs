@@ -91,6 +91,9 @@ pub struct ItemInfo {
     /// The values on the item itself, with the names on the item card.
     #[serde(default, skip_serializing)]
     pub properties: Stats,
+    /// The same as rows of the item card: "Armour: 241".
+    #[serde(default, skip_serializing)]
+    pub property_rows: Vec<String>,
     /// Item text in PoB's format.
     #[serde(default)]
     pub raw: String,
@@ -245,7 +248,8 @@ pub struct Overview {
 
 impl Overview {
     pub fn worn(&self, slot: &str) -> Option<&ItemInfo> {
-        self.gear.iter().find(|g| g.slot == slot)?.item.as_ref()
+        let jewel = || self.jewels.iter().find(|j| j.slot == slot).map(|j| &j.item);
+        self.gear.iter().find(|g| g.slot == slot).map_or_else(jewel, |g| g.item.as_ref())
     }
 }
 
@@ -265,8 +269,19 @@ pub struct SlotComparison {
     pub damage: Option<Damage>,
 }
 
+/// Answer of the engine command "slots": the filled slots that an item fits.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct FilledSlots {
+    pub item: ItemInfo,
+    #[serde(default)]
+    pub slots: Vec<Jewel>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Comparison {
+    /// The skill of the numbers, if it was asked for one slot: the other weapon set can have another one.
+    #[serde(default, rename = "mainSkill", skip_serializing)]
+    pub main_skill: Option<String>,
     pub item: ItemInfo,
     pub before: Stats,
     #[serde(default)]

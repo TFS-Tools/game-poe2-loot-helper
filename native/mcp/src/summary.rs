@@ -306,7 +306,7 @@ mod tests {
 
     #[test]
     fn turns_a_pob_comparison_into_changes_in_percent_per_slot() {
-        let mut c = Comparison {
+        let mut c = Comparison { main_skill: None,
             item: item("Hate Spiral", "Topaz Ring", "+30% to Lightning Resistance"),
             before: [("CombinedDPS", 1000.0), ("TotalEHP", 20000.0)].into(),
             slots: vec![SlotComparison {

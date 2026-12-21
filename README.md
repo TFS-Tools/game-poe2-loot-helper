@@ -43,7 +43,7 @@ The app has a **How to use** page with the steps; in short:
 5. Optional: **follow a guide** (*Target build*) and **ask an AI assistant** (*AI connection*).
 
 <p align="center">
-  <img src="docs/images/item-check.png" width="480" alt="Item check: a box beside the item card with the change of each basic stat and modifier, and a box below it with the verdict, the damage per skill and all other changes">
+  <img src="docs/images/item-check.png" width="480" alt="Item check: a box beside the item card with the change of each basic stat and modifier, the worn item behind it, and a box below the card with the verdict, the damage per skill and all other changes">
   &nbsp;
   <img src="docs/images/upgrades.png" width="520" alt="Upgrades page: budget, weighting and slots, and trade listings calculated in the build">
 </p>
@@ -168,13 +168,15 @@ resistances …; a unique: that unique).
 ## Item check
 
 Hover over an item in game and press the hotkey (default **Alt+D**, changeable on the *Item check* page). When you
-release the keys, two boxes attach to the item card of the game, in the look of the item's rarity:
+release the keys, three boxes attach to the item card of the game, in the look of the item's rarity:
 
 - **Beside the card:** in the row of each basic stat (damage, attacks per second, armour …) the difference to the item
   you wear, and in the row of each modifier the difference to the same modifier of that item (▲ +230 Life, ▼ −420 DPS).
   Below a bar: the modifiers you lose; "lost" if they have no calculated effect. If your main skill cannot use the
   weapon, the modifiers show the DPS of the weapon itself.
   A charm slot more shows with the resistance charm for your lowest resistance.
+- **Behind the small box:** the item you wear, painted like in the game. Equal modifiers are in the same row as on the
+  checked item. What you lose is below, in the row of its effect. It needs enough room on the screen.
 - **Above or below the card**, as wide as the card: verdict and warnings; on the left damage, effective HP, life and
   mana, on the right the DPS of each skill; below them resistances, defences and attributes.
 
@@ -187,9 +189,10 @@ Each box goes to the side with more free space. The boxes show only values that 
 - **Hard warnings first:** a resistance falls (further) below the cap, an attribute requirement is no longer met,
   spirit no longer covers your reservations. Any of these makes the verdict *Careful*.
 - **Changes:** life, energy shield, mana, resistances, max physical hit, evasion, armour,
-  deflection, free spirit and attributes. Rings are checked in both slots, jewels against each
-  jewel in your passive tree (best first), weapons in the weapon set
-  your build uses.
+  deflection, free spirit and attributes.
+- **More than one slot:** if the item fits several slots that have an item (rings, main hand and off hand, both weapon
+  sets, charms, jewels), the app first asks which item to compare it with. Click the item. Weapons of the other set are
+  calculated with that set.
 - **Each modifier:** Path of Building calculates the item with and without the modifier, also for the item you wear
   (what you lose), and the DPS change of each skill. Modifiers that do not fit your character (attack or spell,
   attributes) are dimmed.
