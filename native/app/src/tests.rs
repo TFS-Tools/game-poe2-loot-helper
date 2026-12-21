@@ -21,6 +21,7 @@ struct Screen {
     time: f64,
     texts: Vec<(String, Rect)>,
     shapes: Vec<egui::epaint::ClippedShape>,
+    commands: Vec<egui::ViewportCommand>,
 }
 
 fn collect(shape: &Shape, clip: Rect, all: &mut Vec<(String, Rect)>) {
@@ -34,7 +35,7 @@ fn collect(shape: &Shape, clip: Rect, all: &mut Vec<(String, Rect)>) {
 impl Screen {
     fn new(core: Arc<Core>) -> Self {
         let ctx = egui::Context::default();
-        Screen { ctx, app: App::new(core), raster: Raster::default(), time: 0.0, texts: Vec::new(), shapes: Vec::new() }
+        Screen { ctx, app: App::new(core), raster: Raster::default(), time: 0.0, texts: Vec::new(), shapes: Vec::new(), commands: Vec::new() }
     }
 
     fn frame(&mut self, events: Vec<Event>) {
@@ -47,6 +48,7 @@ impl Screen {
             collect(&s.shape, s.clip_rect, &mut self.texts);
         }
         self.shapes = out.shapes;
+        self.commands.extend(out.viewport_output.into_values().flat_map(|v| v.commands));
     }
 
     /// Draws until nothing moves any more.
@@ -61,7 +63,11 @@ impl Screen {
     }
 
     fn click_at(&mut self, pos: Pos2) {
-        let button = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        self.click_with(PointerButton::Primary, pos);
+    }
+
+    fn click_with(&mut self, button: PointerButton, pos: Pos2) {
+        let button = |pressed| Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE };
         self.frame(vec![Event::PointerMoved(pos)]);
         self.frame(vec![button(true)]);
         self.frame(vec![button(false)]);
@@ -175,6 +181,20 @@ fn pages_and_buttons() {
         screen.app.go(page);
         screen.settle();
         screen.save(name);
+    }
+    // The text boxes take a pasted text, and have a menu for the right mouse button.
+    for (page, hint) in [(Page::Source, "https://poe.ninja/poe2/profile/"), (Page::Target, "Or a link: pobb.in"), (Page::Look, "e.g. georgia.ttf")] {
+        screen.app.go(page);
+        screen.settle();
+        let at = screen.texts.iter().find(|t| t.0.starts_with(hint)).unwrap_or_else(|| panic!("no text box \"{hint}\"")).1.center();
+        screen.commands.clear();
+        screen.click_with(PointerButton::Secondary, at);
+        screen.click("Paste");
+        assert!(screen.commands.contains(&egui::ViewportCommand::RequestPaste), "{hint}");
+        // The answer of the window to this command, and to Ctrl+V.
+        screen.frame(vec![Event::Paste("pasted-text".into())]);
+        screen.settle();
+        assert!(screen.has("pasted-text"), "{hint}");
     }
     screen.app.go(Page::Check);
     screen.settle();

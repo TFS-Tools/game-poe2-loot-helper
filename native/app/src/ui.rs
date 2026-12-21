@@ -67,6 +67,20 @@ pub struct App {
     unsaved_look: bool,
 }
 
+/// The menu of a text box for the right mouse button.
+fn text_menu(field: &egui::Response) {
+    use egui::ViewportCommand::{RequestCopy, RequestCut, RequestPaste};
+    field.context_menu(|ui| {
+        for (name, command) in [("Cut", RequestCut), ("Copy", RequestCopy), ("Paste", RequestPaste)] {
+            if ui.button(name).clicked() {
+                field.request_focus();
+                ui.ctx().send_viewport_cmd(command);
+                ui.close();
+            }
+        }
+    });
+}
+
 impl App {
     pub fn new(core: Arc<Core>) -> Self {
         App {
@@ -448,6 +462,7 @@ impl App {
             ui.horizontal(|ui| {
                 let field = egui::TextEdit::singleline(&mut self.ninja_link).hint_text("https://poe.ninja/poe2/profile/Account-1234/league/character/Name").margin(vec2(10.0, 7.0));
                 let r = ui.add_sized(vec2(ui.available_width() - 92.0, 30.0), field);
+                text_menu(&r);
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 if (ui.add_enabled_ui(free, |ui| btn(ui, t, "Connect", Kind::Primary, 13.0)).inner.clicked() || enter) && free {
                     self.core.connect_ninja(&self.ninja_link);
@@ -555,6 +570,7 @@ impl App {
             ui.horizontal(|ui| {
                 let field = egui::TextEdit::singleline(&mut self.target_link).hint_text("Or a link: pobb.in, pastebin, poe.ninja character, or a guide page with a PoB code").margin(vec2(10.0, 7.0));
                 let r = ui.add_sized(vec2(ui.available_width() - 92.0, 30.0), field);
+                text_menu(&r);
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 if (ui.add_enabled_ui(free, |ui| btn(ui, t, "Use link", Kind::Normal, 13.0)).inner.clicked() || enter) && free {
                     self.core.link_target(&self.target_link);
@@ -682,7 +698,7 @@ impl App {
                     ui.set_width(190.0);
                     ui.label(RichText::new("Font file").color(t.muted()));
                 });
-                ui.add(egui::TextEdit::singleline(&mut new.font).hint_text("e.g. georgia.ttf (empty = Segoe UI)").desired_width(240.0));
+                text_menu(&ui.add(egui::TextEdit::singleline(&mut new.font).hint_text("e.g. georgia.ttf (empty = Segoe UI)").desired_width(240.0)));
             });
         });
         ui.horizontal(|ui| {
