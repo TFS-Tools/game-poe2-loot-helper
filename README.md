@@ -13,12 +13,14 @@ for an item you just found: *is it better than what I wear, and does it fit my b
 
 ## Download
 
-Two versions, same program:
+The files are on the [releases page](https://github.com/TFS-Tools/game-poe2-loot-appraiser/releases). Two versions, same
+program:
 
 | File | |
 |---|---|
 | **`PoE2-Build-Companion-<version>.exe`** | Portable: one file with everything inside. It unpacks nothing. |
 | `PoE2-Build-Companion-<version>.zip` | A folder with normal files: the exe, Path of Building (`pob`) and the licences. |
+| `PoE2-Build-Companion-<version>-source.zip` | Only for developers: the source files, with Path of Building. |
 
 - Path of Building PoE2 is included – nothing else to install.
 - Your settings, your build and the look are in `%APPDATA%\PoE2 Build Companion`, on your computer only.
@@ -40,7 +42,7 @@ The app has a **How to use** page with the steps; in short:
 5. Optional: **follow a guide** (*Target build*) and **ask an AI assistant** (*AI connection*).
 
 <p align="center">
-  <img src="docs/images/item-check.png" width="480" alt="Item check: a box beside the item card with the effect of each modifier, and a box below it with the verdict and all other changes">
+  <img src="docs/images/item-check.png" width="480" alt="Item check: a box beside the item card with the change of each basic stat and modifier, and a box below it with the verdict, the damage per skill and all other changes">
   &nbsp;
   <img src="docs/images/upgrades.png" width="520" alt="Upgrades page: budget, weighting and slots, and trade listings calculated in the build">
 </p>
@@ -49,6 +51,10 @@ The app has a **How to use** page with the steps; in short:
   <img src="docs/images/target-build.png" width="520" alt="Target build page: the build you follow, and per slot which target stats your gear has">
   &nbsp;
   <img src="docs/images/how-to-use.png" width="520" alt="How to use page with six steps">
+</p>
+
+<p align="center">
+  <img src="docs/images/look.png" width="520" alt="Look page with the colour set Blood: colours, text size, transparency and round corners">
 </p>
 
 The screenshots use a demo build from the tests.
@@ -242,11 +248,15 @@ page.
 Needs [Rust](https://rustup.rs) and the Visual Studio C++ build tools.
 
 ```powershell
+git clone https://github.com/TFS-Tools/game-poe2-loot-appraiser.git
+cd game-poe2-loot-appraiser
 git submodule update --init --depth 1
 powershell -ExecutionPolicy Bypass -File scripts\dist.ps1
 ```
 
-This makes the portable exe and the folder version in `release`. For development, in `native`:
+This makes the portable exe, the folder version and the zip with the source files in `release`. The source zip from the
+releases page has Path of Building already; there, build with `cargo build --release -p companion --features portable` in
+`native`. For development, in `native`:
 
 ```powershell
 cargo run -p companion
@@ -261,7 +271,7 @@ The tests never register the hotkey, never send keys and never touch your own da
 the page test also saves a picture of each page.
 
 GitHub Actions runs the tests for every push to `main` and every pull request. A tag `v<version>` (the version in
-`native/Cargo.toml`) builds both versions into a draft release, which you publish by hand.
+`native/Cargo.toml`) builds both versions and the source zip into a draft release, which you publish by hand.
 
 ## Layout
 
@@ -279,6 +289,7 @@ scripts                      dist.ps1 (both versions), licenses.py
 
 ## License
 
-MIT for this project's code. Path of Building is MIT-licensed. The licences of all parts are in
+MIT for this project's code. It is based on
+[Manu-Zaser/poe2-build-companion](https://github.com/Manu-Zaser/poe2-build-companion) (MIT). Path of Building is MIT-licensed. The licences of all parts are in
 [`native/app/licenses.txt`](native/app/licenses.txt), and in the app under *Licences*.
 Game data contained in PoB belongs to Grinding Gear Games.

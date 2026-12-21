@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.6
+
+**Changed**
+- New repository: [TFS-Tools/game-poe2-loot-appraiser](https://github.com/TFS-Tools/game-poe2-loot-appraiser). The app
+  looks for new versions there.
+- Each release has a zip with all source files, also those of Path of Building.
+- New screenshots.
+
 ## 0.2.5
 
 **Added**

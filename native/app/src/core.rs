@@ -28,7 +28,7 @@ use std::{
 };
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-const RELEASES: &str = "https://api.github.com/repos/TFS-Tools/fork-poe2-build-companion/releases/latest";
+const RELEASES: &str = "https://api.github.com/repos/TFS-Tools/game-poe2-loot-appraiser/releases/latest";
 /// poe.ninja's data counts as fresh for this long.
 const FRESH_MS: i64 = 5 * 60_000;
 const NINJA_LOOK_EVERY: Duration = Duration::from_secs(15);

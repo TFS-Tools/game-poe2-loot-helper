@@ -1,7 +1,7 @@
 name: Release
 
-# Push a tag "v<version>" (the version in native/Cargo.toml) to build the portable exe and the folder version (zip)
-# and to create a DRAFT GitHub release with them. Users see nothing until you publish the draft on GitHub.
+# Push a tag "v<version>" (the version in native/Cargo.toml) to build the portable exe, the folder version (zip)
+# and the source files (zip), and to create a DRAFT GitHub release with them. Users see nothing until you publish the draft on GitHub.
 
 on:
   push:
@@ -48,7 +48,11 @@ jobs:
           v="${GITHUB_REF_NAME#v}"
           exe="release/PoE2-Build-Companion-$v.exe"
           zip="release/PoE2-Build-Companion-$v.zip"
-          for f in "$exe" "$zip"; do
+          source="release/PoE2-Build-Companion-$v-source.zip"
+          # The part of this version in the changelog.
+          changes=$(tr -d '\r' < CHANGELOG.md | awk -v head="## $v" '$0 == head { on = 1; next } /^## / { on = 0 } on')
+          [ -n "$changes" ] || { echo "::error::No changes for $v in CHANGELOG.md"; exit 1; }
+          for f in "$exe" "$zip" "$source"; do
             [ -f "$f" ] || { echo "::error::Missing $f"; exit 1; }
           done
           cat > notes.md <<EOF
@@ -58,9 +62,10 @@ jobs:
           |---|---|
           | **PoE2-Build-Companion-$v.exe** | Portable: one file with everything inside. |
           | PoE2-Build-Companion-$v.zip | A folder with normal files. |
+          | PoE2-Build-Companion-$v-source.zip | The source files, with Path of Building. |
 
           ## What's new
-          <!-- TODO before publishing: copy the changes from CHANGELOG.md. -->
+          $changes
 
           ## Notes
           - The exe is not signed: Windows shows "Windows protected your PC" → "More info" → "Run anyway".
@@ -71,7 +76,8 @@ jobs:
           SHA-256
           - exe: \`$(sha256sum "$exe" | cut -d' ' -f1)\`
           - zip: \`$(sha256sum "$zip" | cut -d' ' -f1)\`
+          - source: \`$(sha256sum "$source" | cut -d' ' -f1)\`
 
           EOF
           gh release create "$GITHUB_REF_NAME" --draft --title "PoE2 Build Companion $v" \
-            --notes-file notes.md "$exe" "$zip"
+            --notes-file notes.md "$exe" "$zip" "$source"
