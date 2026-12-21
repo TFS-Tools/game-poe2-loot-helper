@@ -18,17 +18,7 @@ module.exports = (out) => {
   app.setPath('userData', profile);
   process.env.COMPANION_POB_BUILDS = builds;
 
-  // Optional: FILE_UI_CODE=<build code file> and FILE_UI_NINJA=<poe.ninja character link> to test the item
-  // pictures that come from the linked poe.ninja profile (network).
-  if (process.env.FILE_UI_NINJA) {
-    const m = process.env.FILE_UI_NINJA.match(/profile\/([^/]+)\/([^/]+)\/character\/([^/?#]+)/);
-    if (m) {
-      fs.writeFileSync(
-        path.join(profile, 'companion.json'),
-        JSON.stringify({ settings: { hotkey: 'Alt+D', ninja: { account: m[1], league: m[2], character: decodeURIComponent(m[3]) } } }),
-      );
-    }
-  }
+  // Optional: FILE_UI_CODE=<build code file>
   const code = fs.readFileSync(process.env.FILE_UI_CODE ?? path.join(root, 'test/fixtures/deadeye.code'), 'utf8').trim();
   const xml = zlib.inflateSync(Buffer.from(code.replace(/-/g, '+').replace(/_/g, '/'), 'base64')).toString('utf8');
   const file = path.join(builds, 'My Deadeye.xml');
@@ -72,7 +62,8 @@ module.exports = (out) => {
         await until(wc, `!document.getElementById('char').hidden && document.querySelector('.page.active').dataset.page === 'character'`);
         log.push(`header: ${await js(`document.getElementById('p-league').innerText`)} | ${await js(`document.getElementById('p-name').innerText`)} | ${await js(`document.getElementById('p-class').innerText`)} | ${flat(await js(`document.getElementById('p-meta').innerText`))}`);
         log.push(`refresh button hidden: ${await js(`document.getElementById('hero-refresh').hidden`)}`);
-        await wait(1500); // pictures load from GGG's CDN
+        // Pictures come from the installed game; without it the names stay.
+        await until(wc, `document.querySelectorAll('#doll img').length > 0`).catch(() => log.push('no pictures (game not installed?)'));
         const pics = await js(`[...document.querySelectorAll('#doll .cell.filled, #belt-items .cell, #jewels .cell')].map((c) => { const i = c.querySelector('img'); return i && i.naturalWidth > 0 ? 'img' : 'name'; })`);
         log.push(`pictures: ${pics.filter((p) => p === 'img').length} of ${pics.length} items`);
         await snap(wc, '2-character.png');

@@ -1,6 +1,5 @@
-import { existsSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ddsToPng } from '../src/icons/dds';
 import { choosePicture, type ArtTables } from '../src/icons/art';
 import { GameTable } from '../src/icons/table';
@@ -110,25 +109,83 @@ describe('game pictures', () => {
 });
 
 describe('GamePictures', () => {
-  const item = (name: string) => ({ key: name, base: 'Heavy Belt' });
+  const want = (...keys: string[]) => keys.map((key) => ({ key, base: 'Heavy Belt' }));
+  const png = (...keys: string[]) => Object.fromEntries(keys.map((k) => [k, `png ${k}`]));
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  const settle = () => vi.advanceTimersByTimeAsync(0);
 
-  it('asks once per item, also for items without a picture', async () => {
-    const read = vi.fn(async () => ({ A: 'data:image/png;base64,AA' }));
+  it('reads each picture once, also if the game has none for it', async () => {
+    const read = vi.fn(async () => ({ pictures: png('A'), failed: [] }));
     const changed = vi.fn();
     const p = new GamePictures(read, changed, () => {});
-    expect(p.get([item('A'), item('B')])).toEqual({});
-    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
-    expect(p.get([item('A'), item('B')])).toEqual({ A: 'data:image/png;base64,AA' });
+    p.show(want('A', 'B'));
+    await settle();
+    expect(changed).toHaveBeenCalledExactlyOnceWith(png('A'));
+    p.show(want('A', 'B'));
+    await settle();
     expect(read).toHaveBeenCalledTimes(1);
+    expect(p.all()).toEqual(png('A'));
   });
 
-  it('does not repeat a failed read at once', async () => {
-    const read = vi.fn(async () => { throw new Error('no game'); });
-    const log = vi.fn();
-    const p = new GamePictures(read, () => {}, log);
-    p.get([item('A')]);
-    await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(1));
-    p.get([item('A')]);
+  it('also reads what was requested while a read was running', async () => {
+    const read = vi.fn(async (items: { key: string }[]) => ({ pictures: png(...items.map((i) => i.key)), failed: [] }));
+    const p = new GamePictures(read, () => {}, () => {});
+    p.show(want('A'));
+    p.show(want('A', 'B'));
+    await settle();
+    expect(read.mock.calls.map(([i]) => i.map((x) => x.key))).toEqual([['A'], ['B']]);
+    expect(p.all()).toEqual(png('A', 'B'));
+  });
+
+  it('forgets pictures that are no longer shown', async () => {
+    const p = new GamePictures(async (items) => ({ pictures: png(...items.map((i) => i.key)), failed: [] }), () => {}, () => {});
+    p.show(want('A', 'B'));
+    await settle();
+    p.show(want('B'));
+    expect(p.all()).toEqual(png('B'));
+    p.stop();
+    expect(p.all()).toEqual({});
+  });
+
+  it('tries again by itself after a failure, with growing pauses', async () => {
+    const read = vi.fn(async () => { throw new Error('locked'); });
+    const p = new GamePictures(read, () => {}, () => {});
+    p.show(want('A'));
+    await settle();
+    p.show(want('A'));
+    await vi.advanceTimersByTimeAsync(59_000);
     expect(read).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(read).toHaveBeenCalledTimes(3);
+    p.stop();
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it('shows the rest and retries a single picture that could not be read', async () => {
+    const read = vi.fn(async (items: { key: string }[]) => (items.length === 2 ? { pictures: png('A'), failed: ['B'] } : { pictures: png('B'), failed: [] }));
+    const p = new GamePictures(read, () => {}, () => {});
+    p.show(want('A', 'B'));
+    await settle();
+    expect(p.all()).toEqual(png('A'));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(p.all()).toEqual(png('A', 'B'));
+  });
+
+  it('stops a running read and ignores its result', async () => {
+    let signal: AbortSignal | undefined;
+    const changed = vi.fn();
+    const p = new GamePictures(async (_items, s) => { signal = s; await new Promise((r) => setTimeout(r, 10)); return { pictures: png('A'), failed: [] }; }, changed, () => {});
+    p.show(want('A'));
+    p.stop();
+    expect(signal?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(changed).not.toHaveBeenCalled();
+    expect(p.all()).toEqual({});
   });
 });

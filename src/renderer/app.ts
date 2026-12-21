@@ -74,12 +74,23 @@ async function run(button: HTMLButtonElement, action: () => Promise<{ ok: boolea
 
 // ---------- Items: pictures and tooltip ----------
 
+let pictures: Record<string, string> = {};
+
+/** Pictures arrive after the build: show them without touching the rest of the page. */
+function showPictures(all: Record<string, string>) {
+  pictures = all;
+  if (!current?.overview) return;
+  renderEquipment(current.overview);
+  renderGemGroups(current.overview);
+  renderUpgradeSlots(current);
+}
+
 /** Picture from the installed game; none if the game was not found or does not know the item. */
-const iconFor = (item: ItemInfo): string | undefined => current?.pictures[itemPictureKey(item)];
+const iconFor = (item: ItemInfo): string | undefined => pictures[itemPictureKey(item)];
 
 /** Gem icon, or null without a picture – the name is always shown next to it. */
 function gemIcon(gem: Gem): HTMLElement | null {
-  const url = current?.pictures[gemPictureKey(gem)];
+  const url = pictures[gemPictureKey(gem)];
   if (!url) return null;
   const img = el('img', 'gem-icon');
   img.src = url;
@@ -1052,6 +1063,8 @@ api.onUpgrades(renderUpgrades);
 void api.getUpgrades().then(renderUpgrades);
 
 api.onView(render);
+api.onPictures(showPictures);
+void api.getPictures().then(showPictures);
 void api.getView().then(render);
 // Keep the "x hours ago" texts current.
 setInterval(() => current?.overview && renderHeader(current, current.overview), 60_000);

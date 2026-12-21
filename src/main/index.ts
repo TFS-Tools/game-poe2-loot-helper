@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, session, shell } from 'electron';
 import { existsSync, readFileSync, renameSync, unwatchFile, watchFile, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { decodeBuildCode, encodeBuildCode, MAX_CODE_LENGTH, normalizeBuildCode } from '../shared/buildcode';
@@ -263,14 +263,17 @@ function setTarget(xml: string, name: string, source: 'paste' | 'file' | 'link',
 
 
 /** Pictures of the items and gems shown, from the installed game. */
-const pictures = new GamePictures(pictureReader(join(__dirname, 'icons.mjs'), log), () => pushView(), log);
+const pictures = new GamePictures(pictureReader(join(__dirname, 'icons.mjs'), log), (all) => mainWin?.webContents.send('pictures:changed', all), log);
 
 function view(): BuildView {
-  return { build: store.build, settings: store.settings, overview, pictures: pictures.get(pictureRequests(overview)), engine: engineState, engineError, loadMs, hotkeyActive, target: targetView(), update: updateState() };
+  return { build: store.build, settings: store.settings, overview, engine: engineState, engineError, loadMs, hotkeyActive, target: targetView(), update: updateState() };
 }
 
 let mainWin: BrowserWindow | null = null;
-const pushView = () => mainWin?.webContents.send('view:changed', view());
+const pushView = () => {
+  pictures.show(pictureRequests(overview));
+  mainWin?.webContents.send('view:changed', view());
+};
 
 /** Calculates a build code in PoB, with the locally equipped items on top. Throws with a user-facing message. */
 async function calculate(code: string, equips: EquipRecord[] = []): Promise<Overview> {
@@ -291,6 +294,7 @@ async function setBuild(code: string, source: BuildSource, extra: Pick<StoredBui
   const ov = await calculate(code, extra.equips);
   if (source.kind !== 'file') stopWatchingFile();
   overview = ov;
+  engineError = undefined; // a problem with an earlier build is over
   store.build = { code, source, importedAt: new Date().toISOString(), ...extra };
   if (!store.build.equips?.length) delete store.build.equips;
   saveStore();
@@ -512,6 +516,7 @@ function registerHotkey() {
 
 function registerIpc() {
   ipcMain.handle('view:get', () => view());
+  ipcMain.handle('pictures:get', () => pictures.all());
 
   ipcMain.handle('upgrades:get', () => upgradeRun);
   ipcMain.handle('upgrades:start', (_e, req: unknown) => startUpgradeSearch(req));
@@ -897,6 +902,9 @@ async function startEngine() {
   }
 }
 
+// Pictures of trade results stay in memory; nothing collects on disk.
+app.commandLine.appendSwitch('disable-http-cache');
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -916,6 +924,8 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc();
     createMainWindow();
     overlay.create();
+    // Older versions let the pictures of trade results collect on disk.
+    void session.defaultSession.clearCache();
     void startEngine();
     initUpdates({ userAgent: userAgent(), onChange: pushView });
     if (process.env.COMPANION_TEST) {
@@ -931,6 +941,7 @@ if (!app.requestSingleInstanceLock()) {
     stopWatchingFile();
     unwatchFile(storeFile());
     overlay.destroy();
+    pictures.stop();
     engine.stop();
   });
 }

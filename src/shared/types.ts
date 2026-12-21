@@ -197,8 +197,6 @@ export interface BuildView {
   build?: StoredBuild;
   settings: Settings;
   overview?: Overview;
-  /** Item and gem pictures from the installed game: key (see pictures.ts) → data URL. */
-  pictures: Record<string, string>;
   engine: 'starting' | 'ready' | 'failed';
   engineError?: string;
   loadMs?: number;

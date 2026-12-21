@@ -58,11 +58,6 @@ describe('fetchNinjaBuild', () => {
     level: 94,
     class: 'Deadeye',
     league: 'Forbidden Rites',
-    items: [
-      { itemData: { inventoryId: 'Weapon', name: 'Morbid Stinger', typeLine: 'Obliterator Bow', icon: 'https://web.poecdn.com/gen/image/bow.png', w: 2, h: 4 } },
-      { itemData: { inventoryId: 'Helm', name: 'Evil', typeLine: 'Cap', icon: 'https://evil.example/x.png' } },
-    ],
-    flasks: [{ itemData: { inventoryId: 'Flask', name: '', typeLine: 'Opaque Ultimate Life Flask of the Surgeon', icon: 'https://web.poecdn.com/f.png', x: 0 } }],
   } });
 
   it('loads the code from the profile and adds the timestamps', async () => {

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openGameSource } from '../src/icons/source';
-import { findGameDir, parseRegistry, parseSteamLibraries } from '../src/main/gamedir';
+import { findGameDir, parseRegistry, parseSteamLibraries, queryRegistry } from '../src/main/gamedir';
 
 let root: string;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'poe2-dir-')); });
@@ -25,6 +25,12 @@ describe('findGameDir', () => {
       { DisplayName: 'Path of Exile 2' },
       { InstallLocation: 'C:\\My Games\\PoE2' },
     ]);
+  });
+
+  it.runIf(process.platform === 'win32')('asks the real registry', async () => {
+    const key = 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion';
+    expect(parseRegistry(await queryRegistry(key, '/v', 'SystemRoot'))[0]?.SystemRoot).toMatch(/^[A-Z]:\\/i);
+    expect(await queryRegistry('HKCU\\Software\\does not exist 4711')).toBe('');
   });
 
   it('reads Steam library folders', () => {

@@ -9,6 +9,11 @@ const api = {
   onView: (cb: (v: BuildView) => void) => {
     ipcRenderer.on('view:changed', (_e, v: BuildView) => cb(v));
   },
+  /** Item and gem pictures: key (see shared/pictures.ts) → data URL. */
+  getPictures: (): Promise<Record<string, string>> => ipcRenderer.invoke('pictures:get'),
+  onPictures: (cb: (p: Record<string, string>) => void) => {
+    ipcRenderer.on('pictures:changed', (_e, p: Record<string, string>) => cb(p));
+  },
   /** Reads a Path of Building code from the clipboard (once, on click) and calculates it. */
   pasteBuild: (): Promise<Result> => ipcRenderer.invoke('build:paste'),
   /** Copies the current build code to the clipboard. */

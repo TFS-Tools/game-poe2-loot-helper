@@ -6,12 +6,14 @@ import { promisify } from 'node:util';
 const GAME = 'Path of Exile 2';
 const UNINSTALL = 'Microsoft\\Windows\\CurrentVersion\\Uninstall';
 
-/** Output of `reg query <key>` with the given extra arguments; '' if the key does not exist. */
+/** Output of `reg query <key>` with the given extra arguments (fixed texts only); '' if the key does not exist. */
 type QueryRegistry = (key: string, ...args: string[]) => Promise<string>;
 
-const queryRegistry: QueryRegistry = async (key, ...args) => {
+export const queryRegistry: QueryRegistry = async (key, ...args) => {
   try {
-    return (await promisify(execFile)('reg.exe', ['query', key, ...args], { windowsHide: true, maxBuffer: 32 * 1024 * 1024, timeout: 10_000 })).stdout;
+    // reg.exe answers in the console's code page; 65001 = UTF-8 keeps folders like "Müller" intact.
+    const command = `"chcp 65001>nul & reg.exe query "${key}" ${args.join(' ')}"`;
+    return (await promisify(execFile)('cmd.exe', ['/d', '/s', '/c', command], { windowsHide: true, windowsVerbatimArguments: true, maxBuffer: 32 * 1024 * 1024, timeout: 10_000 })).stdout;
   } catch {
     return '';
   }
