@@ -396,7 +396,7 @@ local function passives()
 	return { points = used - ws1 - ws2 + math.max(ws1, ws2), weaponSetPoints = math.max(ws1, ws2), ascendancyPoints = ascUsed, nodes = nodes }
 end
 
--- true when ensureMainSkill (below) had to pick the main skill because PoB's selection does no damage.
+-- true when ensureMainSkill (below) had to pick the main skill.
 local mainSkillAuto = false
 
 local function mainSkillName()
@@ -407,8 +407,34 @@ local function mainSkillName()
 	end
 end
 
+-- The attack that comes with every weapon, not improved by the player (PoB leaves it out of the full DPS as well).
+local function plainAttack(group)
+	return group.source == "Default Attack" and #(group.gemList or {}) <= 1 and not group.includeInFullDPS
+end
+
+-- The other skills that count for the character: at least a tenth of the DPS of the best one. For modifiers
+-- that do nothing for the main skill.
+local otherSkills = {}
+local OTHER_SKILLS = 3
+
+local function findOtherSkills(skills)
+	otherSkills = {}
+	local best
+	for _, s in ipairs(skills) do
+		local group = build.skillsTab.socketGroupList[s.group]
+		if not plainAttack(group) then
+			best = best or s.dps
+			if not s.main and #otherSkills < OTHER_SKILLS and s.dps >= best * 0.1 then
+				otherSkills[#otherSkills + 1] = { name = s.name, group = s.group, weaponSet = group.usingSkillSet }
+			end
+		end
+	end
+end
+
 local function overview()
 	local gear, jewels = equipped()
+	local skills = skillDps()
+	findOtherSkills(skills)
 	return {
 		className = build.spec and build.spec.curClassName,
 		ascendancy = build.spec and build.spec.curAscendClassName,
@@ -417,7 +443,7 @@ local function overview()
 		mainSkillAuto = mainSkillAuto or nil,
 		weaponSet = build.calcsTab.mainEnv and build.calcsTab.mainEnv.weaponSet or 1,
 		stats = pickStats(build.calcsTab.mainOutput),
-		skills = addDamages(skillDps()),
+		skills = addDamages(skills),
 		gemGroups = gemGroups(),
 		passives = passives(),
 		gear = gear,
@@ -466,16 +492,28 @@ local function applyEquips(equips)
 	return results
 end
 
--- If the main skill selected in PoB does no damage (e.g. a buff or aura group is selected), all DPS
--- changes would be 0. Then the skill group with the highest DPS becomes the main skill – in this copy only.
+-- The skill group with the highest DPS becomes the main skill – in this copy only – if the one selected in PoB
+-- * does no damage (e.g. a buff or aura group): all DPS changes would be 0;
+-- * has no skill: PoB then calculates a punch;
+-- * is the plain default attack of the weapon. Codes from poe.ninja can have this group
+--   selected: a caster would be judged by the hits of the staff.
 local function ensureMainSkill()
 	mainSkillAuto = false
 	local out = build.calcsTab.mainOutput
-	if not out or (out.CombinedDPS or 0) >= 1 or (out.TotalDPS or 0) >= 1 then
+	local group = build.skillsTab.socketGroupList[build.mainSocketGroup]
+	local usable = group and group.enabled ~= false and #(group.displaySkillList or {}) > 0 and not plainAttack(group)
+	if not out or usable and ((out.CombinedDPS or 0) >= 1 or (out.TotalDPS or 0) >= 1) then
 		return
 	end
-	local best = skillDps()[1]
-	if not best then
+	local skills = skillDps()
+	local best = skills[1]
+	for _, s in ipairs(skills) do
+		if not plainAttack(build.skillsTab.socketGroupList[s.group]) then
+			best = s
+			break
+		end
+	end
+	if not best or best.group == build.mainSocketGroup then
 		return
 	end
 	build.mainSocketGroup = best.group
@@ -595,6 +633,40 @@ function handlers.effects(req)
 		return stats
 	end
 	res.full = calc()
+	local function otherDps(skill)
+		local ok, out = pcall(calcFunc, { mainSocketGroup = skill.group, weaponSet = skill.weaponSet, repSlotName = req.slot, repItem = item })
+		return ok and out and round(out.CombinedDPS or out.TotalDPS, 3) or 0
+	end
+	local others = {}
+	for i, skill in ipairs(otherSkills) do
+		others[i] = otherDps(skill)
+	end
+	-- Nothing changes for the main skill and the character.
+	local function noEffect(without)
+		for _, stats in ipairs({ res.full, without }) do
+			for k in pairs(stats) do
+				if k ~= "WeaponDPS" and k ~= "TotalDPS" and k ~= "FullDPS" then
+					local limit = k == "CombinedDPS" and math.max(1, (res.full[k] or 0) * 0.0005) or 0.01
+					if math.abs((res.full[k] or 0) - (without[k] or 0)) >= limit then
+						return false
+					end
+				end
+			end
+		end
+		return true
+	end
+	-- The other skill that changes most without the modifier.
+	local function otherEffect()
+		local best, share = nil, 0
+		for i, skill in ipairs(otherSkills) do
+			local without = otherDps(skill)
+			local change = math.abs(others[i] - without) / math.max(others[i], without, 1)
+			if change > share then
+				best, share = { name = skill.name, full = others[i], without = without }, change
+			end
+		end
+		return best
+	end
 	local function each(list, kind)
 		for _, ml in ipairs(list or {}) do
 			if ml.line and ml.line ~= "" then
@@ -605,6 +677,9 @@ function handlers.effects(req)
 					item.raw = raw .. "\n" .. #res.mods -- PoB tells radius jewels apart by their text
 					item:BuildModList()
 					entry.without = calc()
+					if noEffect(entry.without) then
+						entry.other = otherEffect()
+					end
 					ml.disabled, ml.extra = nil, nil
 				end
 				res.mods[#res.mods + 1] = entry

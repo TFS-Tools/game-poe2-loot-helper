@@ -343,6 +343,17 @@ pub struct ModWithout {
     #[serde(default)]
     pub inactive: bool,
     pub without: Stats,
+    /// Only if the mod does nothing for the main skill: the other skill that it changes most.
+    #[serde(default)]
+    pub other: Option<OtherSkill>,
+}
+
+/// DPS of a skill that is not the main skill, with the item, and without one of its mods.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct OtherSkill {
+    pub name: String,
+    pub full: f64,
+    pub without: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]

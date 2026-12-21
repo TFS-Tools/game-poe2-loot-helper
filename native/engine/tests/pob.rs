@@ -70,6 +70,33 @@ fn calculates_like_path_of_building() {
     let (with, _) = engine.load(&xml, &equips).unwrap();
     assert_eq!(with.worn("Ring 2").unwrap().title, ov.worn("Ring 1").unwrap().title);
 
+    // A lightning caster as poe.ninja sends it: the default attack is selected, but the spell counts.
+    let gem = |name: &str| format!("<Skill enabled=\"true\" mainActiveSkill=\"1\"><Gem nameSpec=\"{name}\" level=\"25\" quality=\"0\" enabled=\"true\"/></Skill>");
+    let build = |skills: String, main: i64| {
+        let (a, b) = (xml.find("<Skills").unwrap(), xml.find("</Skills>").unwrap());
+        let mut x = format!("{}<Skills activeSkillSet=\"1\"><SkillSet id=\"1\">{skills}</SkillSet>{}", &xml[..a], &xml[b..]);
+        let i = x.find("mainSocketGroup=\"").unwrap() + 17;
+        let end = x[i..].find('"').unwrap() + i;
+        x.replace_range(i..end, &main.to_string());
+        x
+    };
+    // With a weak weapon: only the spells do much damage.
+    let spear = "Item Class: Spears\nRarity: Normal\nHardwood Spear\n--------\nItem Level: 1\n";
+    let weak = ["Weapon 1", "Weapon 1 Swap"].map(|slot| EquipRecord { slot: slot.into(), item_text: spear.into(), name: "s".into(), at: String::new() });
+    let ring = "Item Class: Rings\nRarity: Rare\nTest Loop\nSapphire Ring\n--------\nItem Level: 60\n--------\n12% increased Lightning Damage\n12% increased Cold Damage\n10% increased Cast Speed\n";
+    let attack = "<Skill enabled=\"true\" mainActiveSkill=\"1\" set1=\"true\" set2=\"true\" set3=\"true\" slot=\"Weapon 1\" source=\"Default Attack\"><Gem skillId=\"MeleeSpearPlayer\" nameSpec=\"Spear Stab\" level=\"1\" quality=\"0\" enabled=\"true\"/></Skill>";
+    let (ov, _) = engine.load(&build(attack.to_string() + &gem("Arc"), 1), &weak).unwrap();
+    println!("caster: {:?} {} {:?}", ov.main_skill, ov.main_skill_auto, ov.skills.iter().map(|s| (&s.name, s.dps)).collect::<Vec<_>>());
+    assert!(ov.main_skill.as_deref() == Some("Arc") && ov.main_skill_auto);
+    let part = engine.effects("Ring 1", "gained", ring).unwrap();
+    assert!(part.skill.spell && [0, 2].iter().all(|i| part.full.get("CombinedDPS") > part.mods[part.mods.len() - 3 + i].without.get("CombinedDPS") + 10.0), "{part:?}");
+    // A modifier only for the second spell counts for that one.
+    let (ov, _) = engine.load(&build(gem("Contagion") + &gem("Arc"), 1), &weak).unwrap();
+    println!("two spells: {:?} {:?}", ov.main_skill, ov.skills.iter().map(|s| (&s.name, s.dps)).collect::<Vec<_>>());
+    let part = engine.effects("Ring 1", "gained", ring).unwrap();
+    let other = part.mods[part.mods.len() - 3].other.clone().unwrap();
+    assert!(other.name == "Arc" && other.full > other.without + 10.0, "{other:?}");
+
     let (query, ms) = engine.request::<serde_json::Value>("upgradeQuery", json!({"slot": "Boots", "dpsWeight": 0.5, "ehpWeight": 0.5})).unwrap();
     println!("upgrade query {ms} ms");
     assert!(query["mods"].as_array().unwrap().len() > 5);

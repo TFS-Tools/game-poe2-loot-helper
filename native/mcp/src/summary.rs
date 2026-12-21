@@ -153,7 +153,7 @@ pub fn stats(o: &Overview) -> Value {
         "stats": pick(&o.stats, key_stat),
         "skills": skills.iter().take(SHOWN_SKILLS).map(skill).collect::<Vec<_>>(),
     });
-    put(&mut v, "note", o.main_skill_auto.then_some("PoB's selected main skill does no damage – the skill with the highest DPS is used."));
+    put(&mut v, "note", o.main_skill_auto.then_some("PoB's selected main skill does no damage or is only the default attack – the skill with the highest DPS is used."));
     v
 }
 

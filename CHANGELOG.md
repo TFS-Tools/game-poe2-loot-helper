@@ -8,6 +8,11 @@
 - poe.ninja answered with error 403: the app asked an address that poe.ninja no longer allows for programs. It now uses
   only the public address of the build code. *Connect* loads the build at once; *Refresh* opens your page and loads the
   build when poe.ninja has a new state.
+- Item check: modifiers of a caster, for example "increased Lightning Damage", showed as without effect. In a build from
+  poe.ninja, the default attack of the weapon can be the selected main skill, and the app calculated with it. Now it
+  takes your skill with the highest DPS instead.
+- Item check: a modifier that does nothing for the main skill, but helps another strong skill, now shows the DPS of that
+  skill. Before, it showed as "lost" or grey.
 - Item check: below a narrow item, the links and the button in the bottom row no longer overlap. They become smaller with
   the box, or take two rows.
 

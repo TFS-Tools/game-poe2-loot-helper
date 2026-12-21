@@ -515,7 +515,7 @@ impl App {
                 });
             });
             if let Some(main) = ov.skills.iter().find(|k| k.main).or(ov.skills.first()) {
-                let why = if ov.main_skill_auto { "picked automatically: the main skill selected in Path of Building does no damage" } else { "your main skill in Path of Building" };
+                let why = if ov.main_skill_auto { "picked automatically, highest DPS: the main skill selected in Path of Building does no damage or is only the default attack" } else { "your main skill in Path of Building" };
                 rich(ui, t, &format!("Damage counts for **{}** ({why}).", main.name));
             }
             ui.horizontal(|ui| {

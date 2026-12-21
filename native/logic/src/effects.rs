@@ -134,12 +134,20 @@ pub fn mod_effects(part: &EffectsPart, side: Side, profile: &Profile) -> Vec<Mod
     part.mods
         .iter()
         .map(|m| {
-            let changes = match side {
+            let mut changes = match side {
                 Side::Gained => effect_changes(&m.without, &part.full),
                 Side::Lost => effect_changes(&part.full, &m.without),
             };
+            let other = m.other.as_ref().and_then(|o| {
+                let delta = round1(if side == Side::Gained { o.full - o.without } else { o.without - o.full });
+                let counts = delta.abs() >= (o.full.max(o.without) * 0.0005).max(1.0);
+                counts.then(|| Change { key: format!("DPS of {}", o.name), label: format!("{} DPS", o.name), delta, unit: "", good: delta > 0.0 })
+            });
+            // It helps a skill the character really uses, so it is not dimmed.
+            let helps_other = other.is_some();
+            changes.extend(other);
             let hint = changes.iter().any(|c| c.key == "CharmLimit" && c.good).then(|| charm_hint(&part.full)).flatten();
-            ModEffect { text: m.text.clone(), dim: m.inactive || !fits_profile(&m.text, !changes.is_empty(), profile), changes, hint }
+            ModEffect { text: m.text.clone(), dim: m.inactive || !(helps_other || fits_profile(&m.text, !changes.is_empty(), profile)), changes, hint }
         })
         .collect()
 }
@@ -205,7 +213,7 @@ pub fn net_effects(gained: &[ModEffect], lost: &[ModEffect], by_weapon: bool) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use base::types::ModWithout;
+    use base::types::{ModWithout, OtherSkill};
 
     const ATTACK: SkillKind = SkillKind { attack: true, spell: false, minion: false };
 
@@ -333,6 +341,18 @@ mod tests {
         assert_eq!(mod_effects(&part, Side::Gained, &melee())[0].changes[0].delta, 50.0);
         let lost = &mod_effects(&part, Side::Lost, &melee())[0].changes[0];
         assert!(lost.delta == -50.0 && !lost.good);
+    }
+
+    #[test]
+    fn a_mod_for_another_skill_of_the_character_counts() {
+        let mods = |full, without| {
+            let other = Some(OtherSkill { name: "Arc".into(), full, without });
+            vec![ModWithout { text: "12% increased Spell Damage".into(), other, ..Default::default() }]
+        };
+        let lost = &mod_effects(&EffectsPart { mods: mods(1000.0, 950.0), ..Default::default() }, Side::Lost, &melee())[0];
+        assert_eq!((lost.dim, lost.changes[0].label.as_str(), lost.changes[0].delta), (false, "Arc DPS", -50.0));
+        let nothing = &mod_effects(&EffectsPart { mods: mods(1000.0, 999.5), ..Default::default() }, Side::Lost, &melee())[0];
+        assert!(nothing.dim && nothing.changes.is_empty());
     }
 
     #[test]
