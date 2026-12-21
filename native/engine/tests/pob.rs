@@ -1,0 +1,50 @@
+//! The real Path of Building with a real build. One test, because loading PoB takes a few seconds.
+use base::{buildcode::decode_build_code, types::*};
+use engine::Engine;
+use serde_json::json;
+use std::sync::Arc;
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() <= b.abs() * 1e-6 + 0.01
+}
+
+#[test]
+fn calculates_like_path_of_building() {
+    let engine = Engine::start(Arc::new(|l| println!("{l}")));
+    let xml = decode_build_code(include_str!("../../../test/fixtures/deadeye.code")).unwrap();
+    let (ov, _) = engine.load(&xml, &[]).unwrap();
+    // The numbers the Electron version gives for this build.
+    assert!(near(ov.stats.get("Life"), 1607.0) && near(ov.stats.get("TotalEHP"), 5071.266) && near(ov.stats.get("CombinedDPS"), 84827.644), "{:?}", ov.stats);
+
+    let skill = ov.skills.iter().find(|s| s.main).unwrap();
+    let d = skill.damage.clone().unwrap();
+    println!("{} {d:?} (as set in the build: {})", skill.name, skill.dps);
+    assert!(d.basic > 0.0 && d.basic <= skill.dps + 1.0 && d.advanced >= skill.dps - 1.0);
+    assert!(near(d.parts.iter().map(|p| p.dps).sum::<f64>(), d.advanced));
+
+    // The worn ring against itself: no change, in no reading.
+    let ring = ov.worn("Ring 1").unwrap().raw.clone();
+    let (cmp, ms) = engine.compare(&ring).unwrap();
+    println!("compare {ms} ms");
+    let same = cmp.slots.iter().find(|s| s.slot == "Ring 1").unwrap();
+    let (before, after) = (cmp.damage.clone().unwrap(), same.damage.clone().unwrap());
+    assert!(near(same.after.get("CombinedDPS"), cmp.before.get("CombinedDPS")) && near(before.basic, after.basic) && near(before.advanced, after.advanced));
+    assert!(near(before.advanced, d.advanced) && near(before.basic, d.basic));
+
+    // The options of the build are as before.
+    let again = engine.request::<Overview>("overview", json!({})).unwrap().0;
+    assert_eq!(again, ov);
+
+    let part = engine.effects("Ring 1", "gained", &ring).unwrap();
+    assert_eq!(part.mods.len(), ov.worn("Ring 1").unwrap().mods.len());
+    assert!(!engine.skill_effects("Ring 1", &ring).unwrap().is_empty());
+    assert!(engine.compare("Item Class: X\nRarity: Currency\nDivine Orb").unwrap_err().contains("does not know this item base"));
+
+    let equips = [EquipRecord { slot: "Ring 2".into(), item_text: ring, name: "r".into(), at: String::new() }];
+    let (with, _) = engine.load(&xml, &equips).unwrap();
+    assert_eq!(with.worn("Ring 2").unwrap().title, ov.worn("Ring 1").unwrap().title);
+
+    let (query, ms) = engine.request::<serde_json::Value>("upgradeQuery", json!({"slot": "Boots", "dpsWeight": 0.5, "ehpWeight": 0.5})).unwrap();
+    println!("upgrade query {ms} ms");
+    assert!(query["mods"].as_array().unwrap().len() > 5);
+}

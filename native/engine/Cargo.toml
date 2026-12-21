@@ -1,0 +1,19 @@
+[package]
+name = "engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# One exe with Path of Building inside; without it, PoB is read from the folder "pob" beside the exe.
+portable = ["dep:zstd"]
+
+[dependencies]
+base.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+mlua = { version = "0.12", features = ["luajit52", "vendored"] }
+zstd = { version = "0.14", default-features = false, optional = true }
+
+[build-dependencies]
+zstd = { version = "0.14", default-features = false }
