@@ -92,7 +92,7 @@ mod tests {
 
     /// Three real boots listings from the trade site (account data removed).
     fn text(i: usize) -> String {
-        let listings: Value = serde_json::from_str(include_str!("../../../test/fixtures/trade-boots.json")).unwrap();
+        let listings: Value = serde_json::from_str(include_str!("../../fixtures/trade-boots.json")).unwrap();
         trade_item_to_pob(&listings[i]["item"]).unwrap()
     }
 

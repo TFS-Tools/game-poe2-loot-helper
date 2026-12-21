@@ -1,4 +1,4 @@
-//! Saved state: companion.json in %APPDATA%\PoE2 Build Companion, the same file as the older Electron version.
+//! Saved state: companion.json in %APPDATA%\PoE2 Build Companion.
 //! The AI connection (a second process) writes the same file; the app takes such changes over.
 use base::{
     buildcode::normalize_build_code,

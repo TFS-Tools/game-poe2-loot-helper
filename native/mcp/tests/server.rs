@@ -46,7 +46,7 @@ fn an_ai_program_reads_and_changes_the_build() {
     let dir = std::env::temp_dir().join(format!("companion-test-mcp-loop-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     std::env::set_var("COMPANION_DATA", &dir);
-    let code = include_str!("../../../test/fixtures/deadeye.code").trim();
+    let code = include_str!("../../fixtures/deadeye.code").trim();
     let state = |mcp: bool| json!({"build": {"code": code, "source": {"kind": "paste"}, "importedAt": "t"}, "settings": {"mcp": mcp, "hotkey": "Ctrl+Shift+F7"}});
     fs::write(store_file(), state(false).to_string()).unwrap();
 

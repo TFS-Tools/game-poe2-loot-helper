@@ -1,5 +1,5 @@
 //! Data shapes shared by the engine bridge, the logic and the window. JSON names are camelCase, as in
-//! bridge.lua and in companion.json (the same file as the older Electron version of the app).
+//! bridge.lua and in companion.json.
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 

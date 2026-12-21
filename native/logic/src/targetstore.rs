@@ -68,7 +68,7 @@ mod tests {
 
     #[test]
     fn makes_the_stored_target_and_shows_what_the_worn_gear_misses() {
-        let xml = decode_build_code(include_str!("../../../test/fixtures/deadeye.code")).unwrap();
+        let xml = decode_build_code(include_str!("../../fixtures/deadeye.code")).unwrap();
         let (target, build) = make_target(&xml, None, TargetSource::Link, Some("https://pobb.in/AbC123")).unwrap();
         assert_eq!((target.source, target.link.as_deref()), (TargetSource::Link, Some("https://pobb.in/AbC123")));
         assert!(target.name.starts_with("Deadeye level "));

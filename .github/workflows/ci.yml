@@ -1,8 +1,7 @@
 name: CI
 
-# Every push to main and every pull request: type check, tests and build.
-# "Run workflow" (manual start) can additionally build the exe files and attach them to the run
-# for testing – nothing is published, the auto-update is not affected.
+# Every push to main and every pull request: tests.
+# "Run workflow" (manual start) can also build both versions and attach them to the run. Nothing is published.
 
 on:
   push:
@@ -11,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       build_exe:
-        description: Build the exe files and attach them to this run
+        description: Build the portable exe and the folder version and attach them to this run
         type: boolean
         default: true
 
@@ -25,61 +24,35 @@ concurrency:
 jobs:
   check:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
-      # The tool references the shared core as ../core – check out both side by side.
-      # Path of Building PoE2 (submodule) is only needed for the exe files.
+      # The tests calculate with Path of Building PoE2 (submodule).
       - uses: actions/checkout@v4
         with:
-          path: build-check
-          submodules: ${{ github.event_name == 'workflow_dispatch' && inputs.build_exe }}
+          submodules: true
 
-      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
         with:
-          repository: Manu-Zaser/poe2-core
-          path: core
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            build-check/package-lock.json
-            core/package-lock.json
-
-      - name: Install core
-        working-directory: core
-        run: npm ci
-
-      - name: Install
-        working-directory: build-check
-        run: npm ci
-
-      - name: Type check
-        working-directory: build-check
-        run: npm run typecheck
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ hashFiles('native/Cargo.lock') }}
 
       - name: Tests
-        working-directory: build-check
-        run: npm test
+        working-directory: native
+        run: cargo test --workspace --locked
 
-      - name: Build
-        working-directory: build-check
-        run: npm run build
-
-      - name: Build exe files
+      - name: Build both versions
         if: github.event_name == 'workflow_dispatch' && inputs.build_exe
-        working-directory: build-check
-        run: npx electron-builder --win --x64 --publish never
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dist.ps1
 
-      - name: Attach exe files to this run
+      - name: Attach both versions to this run
         if: github.event_name == 'workflow_dispatch' && inputs.build_exe
         uses: actions/upload-artifact@v4
         with:
-          name: build-check-exe-${{ github.sha }}
+          name: build-companion-${{ github.sha }}
           path: |
-            build-check/release/*.exe
-            build-check/release/*.blockmap
-            build-check/release/latest.yml
+            release/*.exe
+            release/*.zip
           retention-days: 30
           if-no-files-found: error

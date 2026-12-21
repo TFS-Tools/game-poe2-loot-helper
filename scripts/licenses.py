@@ -33,7 +33,7 @@ for line in sorted(set(tree.splitlines())):
 out = ["PoE2 Build Companion uses the work of these projects. Thank you!", ""]
 own = {
     "Path of Building (PoE2) and the libraries it contains": root / "vendor/PathOfBuilding-PoE2/LICENSE.md",
-    "pathofexile-dat: how the game's files are read": root / "build/licenses/pathofexile-dat.txt",
+    "pathofexile-dat: how the game's files are read": root / "native/pictures/pathofexile-dat.txt",
 }
 lua = next(f for (n, _), (f, _, _) in folders.items() if n == "luajit-src")
 own["LuaJIT"] = lua / "luajit2/COPYRIGHT"

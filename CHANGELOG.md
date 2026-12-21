@@ -15,6 +15,9 @@ The app is written again in Rust. It has the same functions, but no Electron.
 - The app only tells about a new version. There is no installer, and the app does not replace itself.
 - Pictures of items for sale come from the installed game, not from the web.
 
+**Removed**
+- The Electron version and its build files.
+
 ## 0.1.0
 
 - Electron version.

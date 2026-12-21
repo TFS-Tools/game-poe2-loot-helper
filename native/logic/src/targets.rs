@@ -215,7 +215,7 @@ mod tests {
     };
 
     fn target() -> TargetBuild {
-        parse_target_build(&decode_build_code(include_str!("../../../test/fixtures/deadeye.code")).unwrap()).unwrap()
+        parse_target_build(&decode_build_code(include_str!("../../fixtures/deadeye.code")).unwrap()).unwrap()
     }
 
     fn item(mods: &[&str]) -> ItemInfo {

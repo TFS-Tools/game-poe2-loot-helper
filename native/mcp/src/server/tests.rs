@@ -6,7 +6,7 @@ use std::sync::{
     Mutex, MutexGuard,
 };
 
-const CODE: &str = include_str!("../../../../test/fixtures/deadeye.code");
+const CODE: &str = include_str!("../../../fixtures/deadeye.code");
 const RING: &str = "Item Class: Rings\nRarity: Rare\nHate Spiral\nTopaz Ring";
 
 /// An empty data folder. All tests use the same one (it is set for the whole process), so one at a time.

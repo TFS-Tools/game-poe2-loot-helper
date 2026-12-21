@@ -55,7 +55,7 @@ pub fn encode_build_code(xml: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const CODE: &str = include_str!("../../../test/fixtures/deadeye.code");
+    const CODE: &str = include_str!("../../fixtures/deadeye.code");
 
     #[test]
     fn reads_a_real_code_and_writes_it_back() {

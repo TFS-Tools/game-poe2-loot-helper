@@ -113,7 +113,7 @@ mod tests {
     use base::{buildcode::encode_build_code, http::Response};
 
     fn code() -> &'static str {
-        include_str!("../../../test/fixtures/deadeye.code").trim()
+        include_str!("../../fixtures/deadeye.code").trim()
     }
 
     /// A server that knows only these pages: address, status, body.

@@ -11,9 +11,9 @@ fn near(a: f64, b: f64) -> bool {
 #[test]
 fn calculates_like_path_of_building() {
     let engine = Engine::start(Arc::new(|l| println!("{l}")));
-    let xml = decode_build_code(include_str!("../../../test/fixtures/deadeye.code")).unwrap();
+    let xml = decode_build_code(include_str!("../../fixtures/deadeye.code")).unwrap();
     let (ov, _) = engine.load(&xml, &[]).unwrap();
-    // The numbers the Electron version gives for this build.
+    // The numbers Path of Building gives for this build.
     assert!(near(ov.stats.get("Life"), 1607.0) && near(ov.stats.get("TotalEHP"), 5071.266) && near(ov.stats.get("CombinedDPS"), 84827.644), "{:?}", ov.stats);
 
     let skill = ov.skills.iter().find(|s| s.main).unwrap();

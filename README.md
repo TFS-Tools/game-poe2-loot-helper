@@ -243,6 +243,9 @@ If LuaJIT does not build, remove the environment variable `NoDefaultCurrentDirec
 The tests never register the hotkey, never send keys and never touch your own data. With `COMPANION_SHOTS=<folder>`
 the page test also saves a picture of each page.
 
+GitHub Actions runs the tests for every push to `main` and every pull request. A tag `v<version>` (the version in
+`native/Cargo.toml`) builds both versions into a draft release, which you publish by hand.
+
 ## Layout
 
 ```
@@ -253,7 +256,8 @@ native/logic                 Verdict, effects, target build, poe.ninja, trade se
 native/pictures              Item and gem pictures from the installed game
 native/mcp                   AI connection
 native/app                   Window, overlay, hotkey, look
-src, test, build.mjs …       The older Electron version (0.1.0)
+native/fixtures              Test data
+scripts                      dist.ps1 (both versions), licenses.py
 ```
 
 ## License

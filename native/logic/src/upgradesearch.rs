@@ -313,7 +313,7 @@ mod tests {
 
     /// Three real boots listings from the trade site (account data removed).
     fn listings() -> Value {
-        serde_json::from_str(include_str!("../../../test/fixtures/trade-boots.json")).unwrap()
+        serde_json::from_str(include_str!("../../fixtures/trade-boots.json")).unwrap()
     }
 
     /// The trade site: each search answers with the next total and the same three listings.

@@ -104,7 +104,7 @@ fn test_data() -> PathBuf {
     std::env::set_var("COMPANION_TEST", "1");
     std::env::set_var("COMPANION_DATA", &dir);
     std::env::set_var("COMPANION_POB_BUILDS", dir.join("builds"));
-    let code = include_str!("../../../test/fixtures/deadeye.code").trim();
+    let code = include_str!("../../fixtures/deadeye.code").trim();
     let source = serde_json::json!({"kind": "ninja", "account": "Tester-1234", "league": "league", "character": "Tester"});
     let saved = serde_json::json!({"build": {"code": code, "source": source, "importedAt": base::util::now_iso()}, "settings": {"hotkey": "Alt+D"}});
     std::fs::write(dir.join("companion.json"), saved.to_string()).unwrap();
