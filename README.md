@@ -65,10 +65,11 @@ in use is marked.
 The app shows two numbers for a skill, separately:
 
 - **Basic damage:** the hits of one projectile. No ailments, no charges, no Rage.
-- **Advanced damage:** maximum charges and Rage. Hits, ignite, poison, bleeding and all other damage together. The
-  tooltip shows each part.
+- **Advanced damage:** what maximum charges, Rage, ignite, poison, bleeding and all other damage add to it. Basic
+  damage + advanced damage = all damage. The tooltip shows each part.
 
-Both use the rest of the configuration in your build. The item check and the AI connection use both numbers too.
+Both use the rest of the configuration in your build. The item check uses both numbers too. The AI connection gets the
+advanced damage with the basic damage included.
 
 ## Look
 
@@ -162,9 +163,12 @@ resistances …; a unique: that unique).
 Hover over an item in game and press the hotkey (default **Alt+D**, changeable on the *Item check* page). When you
 release the keys, two boxes attach to the item card of the game, in the look of the item's rarity:
 
-- **Beside the card:** all changed values, and in the row of each modifier the difference to the same modifier of the
-  item you wear (▲ +230 Life, ▼ −420 DPS). Below a line: the modifiers you lose.
-- **Above or below the card**, as wide as the card: verdict, damage and warnings.
+- **Beside the card:** changed resistances, defences and attributes, and in the row of each modifier the difference to
+  the same modifier of the item you wear (▲ +230 Life, ▼ −420 DPS). Below a line: the modifiers you lose.
+- **Above or below the card**, as wide as the card: verdict and warnings; on the left damage, effective HP, life and
+  mana, on the right the DPS of each skill.
+
+For currency, maps and other items that you cannot wear, nothing appears.
 
 Each box goes to the side with more free space. The boxes show only values that change:
 

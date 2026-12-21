@@ -150,6 +150,14 @@ pub fn log(text: &str) {
     }
 }
 
+/// Why an item check shows no result.
+enum Stop {
+    /// Currency, a map, or no item: nothing appears on the screen.
+    NothingToCheck(String),
+    /// The user has to know it.
+    Problem(String),
+}
+
 pub fn looks_like_item(text: &str) -> bool {
     text.len() <= MAX_ITEM_TEXT && text.lines().any(|l| l.starts_with("Item Class:") || l.starts_with("Rarity:"))
 }
@@ -658,38 +666,43 @@ impl Core {
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| core.judge(&text)));
             // The next press may come while the effects of single modifiers are still being calculated.
             core.checking.store(false, SeqCst);
-            match res.unwrap_or_else(|_| Err("Something went wrong. Try it again.".into())) {
+            match res.unwrap_or_else(|_| Err(Stop::Problem("Something went wrong. Try it again.".into()))) {
                 Ok(slot) => core.add_effects(run, &text, &slot),
-                Err(e) => {
+                Err(Stop::Problem(e)) => {
                     log(&format!("item check: {e}"));
                     core.show(Content::Error(e));
+                }
+                Err(Stop::NothingToCheck(e)) => {
+                    log(&format!("item check: {e}"));
+                    // The boxes of the item before do not belong to this one.
+                    *core.content.lock().unwrap() = None;
+                    if let Some(o) = core.overlay.get() {
+                        o.hide();
+                    }
                 }
             }
         });
     }
 
     /// Shows the verdict; returns the slot it is mainly about.
-    fn judge(&self, text: &str) -> Result<String, String> {
+    fn judge(&self, text: &str) -> Result<String, Stop> {
         if !looks_like_item(text) {
-            return Err("No item in the clipboard. Hover over an item in game and press the hotkey again.".into());
+            return Err(Stop::NothingToCheck("no item at the mouse".into()));
         }
         let state = self.state();
         let Some(ov) = &state.overview else {
-            return Err("No build loaded yet. Open the Build Companion and load your character first.".into());
+            return Err(Stop::Problem("No build loaded yet. Open the Build Companion and load your character first.".into()));
         };
         let (cmp, ms) = self.engine.compare(text).map_err(|e| {
             // Currency, gems, maps …: PoB has no item base for them.
             if !e.contains("does not know this item base") {
-                return e;
+                return Stop::Problem(e);
             }
-            let class = text.lines().find_map(|l| l.strip_prefix("Item Class: ")).map(|c| c.trim().trim_end_matches('s').to_lowercase());
-            match class.filter(|c| !c.is_empty()) {
-                Some(c) => format!("Only equipment can be checked – this is {} {c}.", if c.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" }),
-                None => "Only equipment can be checked.".into(),
-            }
+            let class = text.lines().find_map(|l| l.strip_prefix("Item Class: ")).unwrap_or("unknown").trim();
+            Stop::NothingToCheck(format!("not equipment ({class})"))
         })?;
         if cmp.slots.is_empty() {
-            return Err(format!("{} does not go into any of your equipment slots.", cmp.item.short_name()));
+            return Err(Stop::NothingToCheck(format!("{} does not go into any equipment slot", cmp.item.short_name())));
         }
         *self.item_text.lock().unwrap() = Some(text.into());
         if state.stored.settings.mcp {

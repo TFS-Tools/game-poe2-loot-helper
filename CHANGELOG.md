@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.3
+
+**Changed**
+- Item check: the box above or below the card shows damage, effective HP, life and mana on the left and the DPS of each
+  skill on the right.
+- Advanced damage is shown without the basic damage. A "+" behind the basic damage shows that you add both.
+- Nothing appears for currency, maps and other items that you cannot wear.
+
+**Fixed**
+- The search for the item card of the game compares the frame at each pixel position, and also accepts a clear frame
+  whose text cannot be read. The log file shows the result of each search.
+
 ## 0.2.2
 
 **Changed**

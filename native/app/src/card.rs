@@ -1,6 +1,6 @@
 //! What the overlay shows for a checked item, in the look of the game's item cards: a side box with the effect of
-//! each modifier, in the same rows as on the game's card, and all changed values; and a wide box above or below the
-//! card with verdict, damage and warnings.
+//! each modifier, in the same rows as on the game's card, and changed resistances, defences and attributes; and a wide
+//! box above or below the card with verdict, damage, life, mana and warnings.
 use crate::{
     core::{Check, Content},
     lines::{card_lines, lines_of},
@@ -9,11 +9,14 @@ use crate::{
     widgets::{btn, icon_btn, Kind},
 };
 use base::{
-    types::{Change, DamageChange, Fit, ModEffect, Rarity, SlotVerdict, VerdictKind},
+    types::{Change, Fit, ModEffect, Rarity, SlotVerdict, VerdictKind},
     util::{compact, fmt},
 };
 use eframe::egui::{self, pos2, text::LayoutJob, vec2, Align, Align2, Color32, Context, CornerRadius, Galley, Layout, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind, TextFormat, TextureHandle, Ui, UiBuilder, Vec2};
-use logic::effects::{net_effects, Net};
+use logic::{
+    effects::{net_effects, Net},
+    verdict::added_damage,
+};
 use pictures::{without_ranges, Head, Look, Picture};
 use std::sync::Arc;
 
@@ -347,9 +350,11 @@ fn amounts(ui: &Ui, m: &ModEffect, size: f32, below: Option<Align>, s: &Style) -
     ui.painter().layout_job(job)
 }
 
-/// As high as the game's card: above, all changed values; then each modifier at the height of its row on the card;
+/// As high as the game's card: above, the changed values that are not in the wide box; then each modifier at the height of its row on the card;
 /// below a line, the lost modifiers. None: nothing changes.
 fn side_box(ui: &Ui, card: &Card, side: &Side, changes: &[Change], left: bool, room: f32, s: &Style) -> Option<Rect> {
+    let mut changes: Vec<&Change> = changes.iter().filter(|c| !in_wide_box(c)).collect();
+    changes.sort_by_key(|c| !c.good);
     if side.ready && side.rows.is_empty() && side.others.is_empty() && changes.is_empty() {
         return None;
     }
@@ -358,8 +363,6 @@ fn side_box(ui: &Ui, card: &Card, side: &Side, changes: &[Change], left: bool, r
     let (first, last) = side.modifiers.unwrap_or((card.rect.bottom(), card.rect.bottom()));
     let space = first - card.head - 14.0;
     let text = |t: String, size: f32, color: Color32| p.layout_no_wrap(t, game(size), color);
-    let mut changes: Vec<&Change> = changes.iter().collect();
-    changes.sort_by_key(|c| !c.good);
 
     // Smaller text until everything has room.
     let edge = if left { Align::Max } else { Align::Min };
@@ -517,7 +520,13 @@ fn check(ui: &mut Ui, c: &Check, list: Option<&Net>, s: &Style, actions: &mut Ve
             title(ui, head.center(), &format!("{} – {}", verdict_text(v.kind), instead(v)), 16.0, s.verdict(v.kind), head.width() - 80.0);
             ui.add_space(2.0);
         }
-        numbers(ui, v, c, s);
+        let lines = numbers(v, s);
+        let skill = c.main_skill.as_ref().filter(|_| lines.iter().any(|l| l.name.contains("amage")));
+        let mut both = vec![(skill.map_or("Your character".into(), |s| format!("With {s}")), lines)];
+        if first {
+            both.push(("DPS per skill".into(), skills(c, s)));
+        }
+        lists(ui, both, s);
         for w in &v.warnings {
             centered(ui, &[(format!("⚠ {w}"), s.warn)], TEXT);
         }
@@ -528,7 +537,6 @@ fn check(ui: &mut Ui, c: &Check, list: Option<&Net>, s: &Style, actions: &mut Ve
             if let Some(net) = list {
                 everything(ui, &v.changes, net, c.effects.pending, s);
             }
-            skills(ui, c, s);
             s.line(ui);
         }
         buttons(ui, c, v, first, s, actions);
@@ -539,26 +547,91 @@ pub fn verdict_text(k: VerdictKind) -> &'static str {
     logic::verdict::verdict_text(k)
 }
 
-/// One line each for basic damage, advanced damage and effective HP; only what changes.
-fn numbers(ui: &mut Ui, v: &SlotVerdict, c: &Check, s: &Style) {
-    let mut line = |name: &str, delta: f64, p: f64| {
+/// One line of a list: name, amount in one or more colours, and a "+" behind it if the next line is added to it.
+struct Line {
+    name: String,
+    color: Color32,
+    value: Vec<(String, Color32)>,
+    plus: bool,
+}
+
+/// These values of the character are in the wide box, the others in the side box.
+fn in_wide_box(c: &Change) -> bool {
+    ["Life", "EnergyShield", "Mana", "SpiritUnreserved", "PhysicalMaximumHitTaken"].contains(&c.key.as_str())
+}
+
+/// Damage and effective HP, then life, mana and so on; only what changes.
+fn numbers(v: &SlotVerdict, s: &Style) -> Vec<Line> {
+    let mut lines = Vec::new();
+    let mut line = |name: &str, delta: f64, p: f64, plus: bool| {
         if delta.abs() >= 0.5 {
             let tone = if p.abs() < 0.05 { s.muted } else { s.tone(p > 0.0) };
-            centered(ui, &[(format!("{name}: "), s.muted), (format!("{}{}", sign(delta), compact(delta.abs().round())), s.text), (format!("  {}", pct(p)), tone)], TEXT + 1.0);
+            lines.push(Line { name: name.into(), color: s.muted, value: vec![(format!("{}{}", sign(delta), compact(delta.abs().round())), s.text), (format!("  {}", pct(p)), tone)], plus });
         }
     };
-    let skill = c.main_skill.as_ref().map(|s| format!(" ({s})")).unwrap_or_default();
-    let mut damage = |name: &str, d: &Option<DamageChange>| {
-        if let Some(d) = d {
-            line(&format!("{name}{skill}"), d.after - d.before, d.pct);
+    match (&v.basic, &v.advanced) {
+        (Some(b), Some(a)) => {
+            let added = added_damage(b, a);
+            line("Basic damage", b.after - b.before, b.pct, true);
+            line("Advanced damage", added.after - added.before, added.pct, false);
         }
-    };
-    damage("Basic damage", &v.basic);
-    damage("Advanced damage", &v.advanced);
-    if v.basic.is_none() && v.advanced.is_none() {
-        line(&format!("Damage{skill}"), v.dps_delta, v.dps_pct);
+        _ => line("Damage", v.dps_delta, v.dps_pct, false),
     }
-    line("Effective HP", v.ehp_delta, v.ehp_pct);
+    line("Effective HP", v.ehp_delta, v.ehp_pct, false);
+    let values = v.changes.iter().filter(|c| in_wide_box(c));
+    lines.extend(values.map(|c| Line { name: c.label.clone(), color: s.muted, value: vec![(format!("{}{}{}", sign(c.delta), fmt(c.delta.abs()), c.unit), s.tone(c.good))], plus: false }));
+    lines
+}
+
+/// Up to two lists with their headings, next to each other.
+fn lists(ui: &mut Ui, lists: Vec<(String, Vec<Line>)>, s: &Style) {
+    let lists: Vec<_> = lists.into_iter().filter(|l| !l.1.is_empty()).collect();
+    if lists.is_empty() {
+        return;
+    }
+    let p = ui.painter().clone();
+    let full = ui.available_width();
+    let gap = 30.0;
+    // Smaller text until both have room.
+    let mut k = 1.0;
+    let (drawn, widths) = loop {
+        let drawn: Vec<Vec<_>> = lists
+            .iter()
+            .map(|(_, lines)| {
+                let value = |l: &Line| {
+                    let mut job = LayoutJob::default();
+                    l.value.iter().for_each(|(t, c)| job.append(t, 0.0, TextFormat::simple(game(TEXT * k), *c)));
+                    p.layout_job(job)
+                };
+                lines.iter().map(|l| (p.layout_no_wrap(l.name.clone(), game(TEXT * k), l.color), value(l))).collect()
+            })
+            .collect();
+        let widths: Vec<f32> = drawn.iter().map(|l| l.iter().map(|(a, b)| a.size().x + 14.0 + b.size().x).fold(0.0, f32::max)).collect();
+        if k < 0.6 || widths.iter().sum::<f32>() + gap * (lists.len() - 1) as f32 <= full {
+            break (drawn, widths);
+        }
+        k -= 0.05;
+    };
+    let free = (full - widths.iter().sum::<f32>() - gap * (lists.len() - 1) as f32).max(0.0) / lists.len() as f32;
+    let row = ROW * k.max(0.85);
+    let most = lists.iter().map(|l| l.1.len()).max().unwrap_or(0);
+    let rect = space(ui, 17.0 + row * most as f32);
+    // One list alone stays in the middle.
+    let extra = if lists.len() == 1 { free.min(60.0) } else { free };
+    let mut x = rect.left() + if lists.len() == 1 { (free - extra) / 2.0 } else { 0.0 };
+    for (((heading, lines), drawn), width) in lists.iter().zip(drawn).zip(widths) {
+        let right = x + width + extra;
+        p.text(pos2(x, rect.top() + 8.0), Align2::LEFT_CENTER, heading, game(TEXT - 2.5), fade(s.muted, 0.7));
+        for (i, (l, (name, value))) in lines.iter().zip(drawn).enumerate() {
+            let y = rect.top() + 17.0 + row * (i as f32 + 0.5);
+            p.galley(pos2(x, y - name.size().y / 2.0), name, s.muted);
+            p.galley(pos2(right - value.size().x, y - value.size().y / 2.0), value, s.muted);
+            if l.plus {
+                p.text(pos2(right + 5.0, y), Align2::LEFT_CENTER, "+", game(TEXT + 2.0), s.text);
+            }
+        }
+        x = right + gap;
+    }
 }
 
 /// Name and amount, in columns.
@@ -587,7 +660,7 @@ fn table(ui: &mut Ui, list: &[(String, Color32, String, Color32)], s: &Style) {
 
 /// Without the game's card there is no side box: its content.
 fn everything(ui: &mut Ui, changes: &[Change], net: &Net, pending: bool, s: &Style) {
-    let mut changes: Vec<&Change> = changes.iter().collect();
+    let mut changes: Vec<&Change> = changes.iter().filter(|c| !in_wide_box(c)).collect();
     changes.sort_by_key(|c| !c.good);
     let list: Vec<_> = changes.iter().map(|c| (c.label.clone(), s.muted, format!("{}{}{}", sign(c.delta), fmt(c.delta.abs()), c.unit), s.tone(c.good))).collect();
     table(ui, &list, s);
@@ -606,11 +679,11 @@ fn everything(ui: &mut Ui, changes: &[Change], net: &Net, pending: bool, s: &Sty
 }
 
 /// The damage of each skill, best change first.
-fn skills(ui: &mut Ui, c: &Check, s: &Style) {
+fn skills(c: &Check, s: &Style) -> Vec<Line> {
     let mut skills: Vec<_> = c.effects.skills.iter().flatten().map(|k| (&k.name, k.after - k.before, k.before)).filter(|k| k.1.abs() >= (k.2 * 0.0005).max(1.0)).collect();
     skills.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let list: Vec<_> = skills.iter().map(|(name, d, _)| (name.to_string(), lighter(s.t.gem(), 0.3), format!("{}{} DPS", sign(*d), compact(d.abs().round())), s.tone(*d > 0.0))).collect();
-    table(ui, &list, s);
+    let line = |(name, d, _): &(&String, f64, f64)| Line { name: name.to_string(), color: lighter(s.t.gem(), 0.3), value: vec![(format!("{}{}", sign(*d), compact(d.abs().round())), s.tone(*d > 0.0))], plus: false };
+    skills.iter().map(line).collect()
 }
 
 /// The modifier on the left, its effects below each other on the right.

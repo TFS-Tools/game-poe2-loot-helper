@@ -7,9 +7,9 @@ pub fn card_lines(text: &str) -> Vec<String> {
     let below: Vec<&str> = if text.contains("Item Level:") { parts.skip_while(|p| !p.contains("Item Level:")).skip(1).collect() } else { parts.skip(1).collect() };
     let mut lines = Vec::new();
     let mut reminder = false;
-    for line in below.into_iter().flat_map(str::lines).map(str::trim) {
-        // "(Reminder text in brackets, on several lines)"
-        reminder |= line.starts_with('(');
+    for line in below.into_iter().flat_map(|p| std::iter::once("{").chain(p.lines())).map(str::trim) {
+        // "(Reminder text in brackets, on several lines)"; at the latest it ends with the next modifier or part.
+        reminder = line.starts_with('(') || reminder && !line.starts_with('{');
         if !(reminder || line.is_empty() || line.starts_with('{')) {
             lines.push(clean(line).to_string());
         }
@@ -61,6 +61,12 @@ mod tests {
     fn takes_the_rows_of_the_card_in_order() {
         assert_eq!(card_lines(HELMET), ["+10 to Strength", "+90(86-102) to Armour", "+26(26-29) to maximum Energy Shield", "12(11-14)% increased Rarity of Items found", "Corrupted"]);
         assert_eq!(card_lines("Rarity: Rare\nA\nB\n--------\n+5 to Armour"), ["+5 to Armour"]);
+    }
+
+    #[test]
+    fn a_reminder_without_an_end_hides_only_its_modifier() {
+        let text = "Item Level: 9\n--------\n{ Implicit Modifier }\nHas 1(1-3) Charm Slot\n(Charms are used\nby themselves.\n{ Prefix Modifier }\n+5 to Armour\n(Open\n--------\nCorrupted";
+        assert_eq!(card_lines(text), ["Has 1(1-3) Charm Slot", "+5 to Armour", "Corrupted"]);
     }
 
     #[test]

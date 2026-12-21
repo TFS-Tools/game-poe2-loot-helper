@@ -139,6 +139,12 @@ pub fn judge_slot(before: &Stats, before_damage: Option<&Damage>, cmp: &SlotComp
     }
 }
 
+/// What the advanced damage adds to the basic damage.
+pub fn added_damage(basic: &DamageChange, advanced: &DamageChange) -> DamageChange {
+    let (before, after) = (advanced.before - basic.before, advanced.after - basic.after);
+    DamageChange { before, after, pct: pct(after, before) }
+}
+
 /// All slots the item fits, best first.
 pub fn judge_item(c: &Comparison) -> Vec<SlotVerdict> {
     let mut out: Vec<_> = c.slots.iter().map(|s| judge_slot(&c.before, c.damage.as_ref(), s)).collect();

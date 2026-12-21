@@ -878,8 +878,10 @@ fn skill(ui: &mut Ui, t: &Theme, k: &SkillDps) {
             };
             match &k.damage {
                 Some(d) => {
-                    stat(ui, t, "Basic", value(d.basic));
-                    stat(ui, t, "Advanced", value(d.advanced));
+                    let mut basic = value(d.basic);
+                    basic.append(" +", 0.0, TextFormat::simple(bold(13.5), t.muted()));
+                    stat(ui, t, "Basic", basic);
+                    stat(ui, t, "Advanced", value(d.advanced - d.basic));
                 }
                 None => {
                     stat(ui, t, "DPS", value(k.dps));
@@ -900,7 +902,7 @@ fn skill(ui: &mut Ui, t: &Theme, k: &SkillDps) {
         ui.label(RichText::new(if k.main { "Main skill of the build" } else { "Damage if this were the main skill" }).font(bold(12.5)).color(t.text()));
         let Some(d) = &k.damage else { return };
         text(ui, "Basic: the hits of one projectile. No ailments, no charges, no Rage.", 12.0, t.muted());
-        text(ui, "Advanced: maximum charges and Rage. Everything together:", 12.0, t.muted());
+        text(ui, "Advanced: what ailments, maximum charges and Rage add. Basic and advanced together:", 12.0, t.muted());
         for p in &d.parts {
             stat(ui, t, &p.name, parts(t, &[(compact(p.dps), t.text())]));
         }

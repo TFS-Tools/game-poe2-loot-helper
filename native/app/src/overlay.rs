@@ -93,6 +93,9 @@ struct Press {
     dragging: bool,
 }
 
+/// How long to wait for the game's item card.
+const SEARCH: Duration = Duration::from_millis(700);
+
 /// The game's item card, in pixels of the screen.
 #[derive(Clone, Debug, PartialEq)]
 struct GameCard {
@@ -382,11 +385,18 @@ impl Overlay {
         }
         let lines = card_lines(&check.text);
         let mouse = ((self.item.0 - a.x) / unit, (self.item.1 - a.y) / unit);
-        let Some(found) = look.finder.find(&small, check.item.rarity, mouse, &lines) else { return false };
-        // Later the mouse can be on another item: only a card with the same text counts.
-        if self.card.is_some() && !lines.is_empty() && found.rows.iter().all(Option::is_none) {
-            return false;
+        let found = look.finder.find(&small, check.item.rarity, mouse, &lines);
+        // A frame without the text can be another card: it counts only if the right one does not appear in time.
+        let late = self.fresh && self.search.is_some_and(|s| s.elapsed() >= SEARCH);
+        let usable = found.as_ref().is_some_and(|f| f.sure() || late && f.likely());
+        if self.fresh && (usable || late) {
+            let since = self.search.map_or(0, |s| s.elapsed().as_millis());
+            match &found {
+                Some(f) => log(&format!("item card {} after {since} ms: title {:.2} of 2, text {:.2} of 1, {} of {} lines", if usable { "found" } else { "not found" }, f.title, f.text, f.rows.iter().flatten().count(), lines.len())),
+                None => log(&format!("item card not found after {since} ms: no title bar at {:.0}, {:.0} of {width} x {height}", mouse.0, mouse.1)),
+            }
         }
+        let Some(found) = found.filter(|_| usable) else { return false };
         let k = a.h / 2160.0;
         let card = GameCard {
             rect: Rect { x: a.x + found.left * k, y: a.y + found.top * k, w: (found.right - found.left) * k, h: (found.bottom - found.top) * k },
@@ -450,10 +460,10 @@ impl Overlay {
             self.area = Rect { x, y, w, h };
             (self.card, self.shift, self.look_again, self.alt) = (None, (0.0, 0.0), 4, win::alt_down());
             // The game may show its card a moment later.
+            let last = self.search.get_or_insert_with(Instant::now).elapsed() >= SEARCH;
             let found = self.find_card();
             self.dirty = false;
-            let since = *self.search.get_or_insert_with(Instant::now);
-            if !found && self.look.is_some() && matches!(content, Content::Check(_)) && since.elapsed() < Duration::from_millis(700) {
+            if !found && !last && self.look.is_some() && matches!(content, Content::Check(_)) {
                 unsafe { SetTimer(self.window, CARD_TIMER, 60, None) };
                 return;
             }

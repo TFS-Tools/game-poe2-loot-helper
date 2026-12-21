@@ -35,6 +35,22 @@ pub struct Found {
     pub row: f32,
     /// The rows are without the possible ranges (Alt is not pressed).
     pub short: bool,
+    /// How well the two ends of the title bar fit; 2 = the same pictures.
+    pub title: f32,
+    /// How well the best line of text fits; 1 = the same picture.
+    pub text: f32,
+}
+
+impl Found {
+    /// The text of the item is on the card.
+    pub fn sure(&self) -> bool {
+        self.text >= TEXT_SURE || self.rows.is_empty() && self.likely()
+    }
+
+    /// It is an item card, perhaps of another item.
+    pub fn likely(&self) -> bool {
+        self.title >= TITLE_SURE
+    }
 }
 
 /// A small picture to look for, with its mean brightness already taken away.
@@ -53,11 +69,14 @@ impl Pattern {
         Pattern { w, h, pixels, size }
     }
 
-    fn from_picture(p: &Picture) -> Self {
+    /// As the small picture shows it if it begins (dx, dy) pixels after the edge of a small pixel. Without the first
+    /// row and column, which are only partly covered.
+    fn from_picture(p: &Picture, dx: usize, dy: usize) -> Self {
         let k = PIXEL as usize;
-        let (w, h) = (p.width as usize / k, p.height as usize / k);
+        let (from_x, from_y) = (k - dx, k - dy);
+        let (w, h) = ((p.width as usize - from_x) / k, (p.height as usize - from_y) / k);
         let light = |x: usize, y: usize| p.rgba[(y * p.width as usize + x) * 4..][..3].iter().max().copied().unwrap_or(0) as f32;
-        let mean = |i: usize| (0..k * k).map(|n| light(i % w * k + n % k, i / w * k + n / k)).sum::<f32>() / (k * k) as f32;
+        let mean = |i: usize| (0..k * k).map(|n| light(from_x + i % w * k + n % k, from_y + i / w * k + n / k)).sum::<f32>() / (k * k) as f32;
         Pattern::new(w, h, &(0..w * h).map(mean).collect::<Vec<_>>())
     }
 }
@@ -87,16 +106,53 @@ fn between(before: f32, best: f32, after: f32) -> f32 {
     if curve < -1e-6 { (0.5 * (before - after) / curve).clamp(-0.5, 0.5) } else { 0.0 }
 }
 
+/// The same picture at each place between two small pixels: [dy * STEPS + dx].
+struct Shifted(Vec<Pattern>);
+
+const STEPS: usize = PIXEL as usize;
+
+impl Shifted {
+    fn new(p: &Picture) -> Self {
+        Shifted((0..STEPS * STEPS).map(|i| Pattern::from_picture(p, i % STEPS, i / STEPS)).collect())
+    }
+
+    /// In the middle between two pixels: never far from the real place.
+    fn middle(&self) -> &Pattern {
+        &self.0[STEPS / 2 * STEPS + STEPS / 2]
+    }
+
+    /// The best place around this one: how well it fits, and x and y in pixels of the screen.
+    fn best(&self, s: &Small, xs: std::ops::RangeInclusive<usize>, ys: std::ops::RangeInclusive<usize>) -> (f32, usize, usize) {
+        let mut best = (0.0, 0, 0);
+        for (i, p) in self.0.iter().enumerate() {
+            for y in ys.clone() {
+                for x in xs.clone() {
+                    let l = likeness(s, p, x, y);
+                    if l > best.0 {
+                        best = (l, screen(x) + i % STEPS, screen(y) + i / STEPS);
+                    }
+                }
+            }
+        }
+        best
+    }
+}
+
+/// Where a picture begins if its pattern, which is without the first column, is at this small pixel.
+fn screen(small: usize) -> usize {
+    small.saturating_sub(1) * STEPS
+}
+
 struct Ends {
-    left: Pattern,
-    right: Pattern,
+    left: Shifted,
+    right: Shifted,
     width: f32,
     height: f32,
 }
 
 impl Ends {
     fn new(h: &Head) -> Self {
-        Ends { left: Pattern::from_picture(&h.left), right: Pattern::from_picture(&h.right), width: h.right.width as f32, height: h.left.height as f32 }
+        Ends { left: Shifted::new(&h.left), right: Shifted::new(&h.right), width: h.right.width as f32, height: h.left.height as f32 }
     }
 }
 
@@ -114,16 +170,25 @@ impl Finder {
         Finder { ends: ends.collect(), font: FontVec::try_from_vec(look.font.clone()).ok() }
     }
 
-    /// The card of an item of this rarity that the mouse (in small pixels) points at. `lines`: the item's text.
+    /// The best place for the card of an item of this rarity that the mouse (in small pixels) points at; see
+    /// `Found::sure`. `lines`: the item's text.
     pub fn find(&self, s: &Small, rarity: Rarity, mouse: (f32, f32), lines: &[String]) -> Option<Found> {
         let rarity = if rarity == Rarity::Relic { Rarity::Unique } else { rarity };
-        let mut all: Vec<(f32, Found)> = self.ends.iter().filter(|(r, _)| *r == rarity).flat_map(|(_, e)| titles(s, e, mouse)).collect();
-        all.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut all: Vec<Found> = self.ends.iter().filter(|(r, _)| *r == rarity).flat_map(|(_, e)| titles(s, e, mouse)).collect();
+        all.sort_by(|a, b| b.title.total_cmp(&a.title));
         // Other things on the screen can look like a title bar: the text of the item decides.
-        let mut found = all.into_iter().take(4).find_map(|(score, mut found)| {
-            let text = self.find_rows(s, &mut found, lines);
-            (text >= TEXT_SURE || score >= TITLE_SURE).then_some(found)
-        })?;
+        let mut best: Option<Found> = None;
+        for mut found in all.into_iter().take(6) {
+            found.text = self.find_rows(s, &mut found, lines);
+            let sure = found.sure();
+            if sure || best.is_none() {
+                best = Some(found);
+            }
+            if sure {
+                break;
+            }
+        }
+        let mut found = best?;
         let last = found.rows.iter().flatten().fold(found.head + ROW, |a, b| a.max(*b));
         found.bottom = lower_edge(s, &found, last + ROW * 0.5).unwrap_or(last + ROW * 0.8);
         Some(found)
@@ -162,20 +227,23 @@ pub fn without_ranges(line: &str) -> String {
     out + rest
 }
 
-const LEFT_SURE: f32 = 0.62;
-const RIGHT_SURE: f32 = 0.45;
-/// Both ends together: certain also without text.
-const TITLE_SURE: f32 = 1.7;
-const TEXT_SURE: f32 = 0.6;
+/// For a first look, before the exact place is known.
+const PERHAPS: f32 = 0.45;
+const LEFT_SURE: f32 = 0.6;
+const RIGHT_SURE: f32 = 0.5;
+/// Both ends together. Other things on the screen reach about 1.25, real cards 1.65 and more.
+const TITLE_SURE: f32 = 1.5;
+const TEXT_SURE: f32 = 0.5;
 
 /// Possible title bars: the left end, and at the same height the right end, on both sides of the mouse.
-fn titles(s: &Small, e: &Ends, mouse: (f32, f32)) -> Vec<(f32, Found)> {
+fn titles(s: &Small, e: &Ends, mouse: (f32, f32)) -> Vec<Found> {
     let mouse = mouse.0.clamp(0.0, s.width as f32) as usize;
     let mut lefts: Vec<(f32, usize, usize)> = Vec::new();
-    for y in 0..s.height.saturating_sub(e.left.h) {
+    let look = e.left.middle();
+    for y in 0..s.height.saturating_sub(look.h) {
         for x in mouse.saturating_sub(HEIGHT)..=mouse {
-            let l = likeness(s, &e.left, x, y);
-            if l > LEFT_SURE {
+            let l = likeness(s, look, x, y);
+            if l > PERHAPS {
                 lefts.push((l, x, y));
             }
         }
@@ -184,37 +252,29 @@ fn titles(s: &Small, e: &Ends, mouse: (f32, f32)) -> Vec<(f32, Found)> {
     // Only the best place of each title bar.
     let mut apart: Vec<(f32, usize, usize)> = Vec::new();
     for l in lefts {
-        if apart.len() < 8 && apart.iter().all(|a| a.1.abs_diff(l.1) > 3 || a.2.abs_diff(l.2) > 3) {
+        if apart.len() < 16 && apart.iter().all(|a| a.1.abs_diff(l.1) > 3 || a.2.abs_diff(l.2) > 3) {
             apart.push(l);
         }
     }
-    let right_end = |&(l, x, y): &(f32, usize, usize)| {
-        let mut best: Option<(f32, usize, usize, usize)> = None;
-        for right in (x + e.left.w).max(mouse.saturating_sub(e.right.w))..s.width.saturating_sub(e.right.w) + 1 {
-            let r = likeness(s, &e.right, right, y);
-            if r > RIGHT_SURE && best.is_none_or(|b| l + r > b.0) {
-                best = Some((l + r, x, y, right));
-            }
+    let whole = |&(_, x, y): &(f32, usize, usize)| {
+        let around = |v: usize| v.saturating_sub(1)..=v + 1;
+        let (l, left, top) = e.left.best(s, around(x), around(y));
+        if l < LEFT_SURE {
+            return None;
         }
-        best
+        // The right end is at the same height.
+        let (dy, y) = (top % STEPS, top / STEPS + 1);
+        let row = &e.right.0[dy * STEPS..][..STEPS];
+        let look = &row[STEPS / 2];
+        let from = (left / STEPS + look.w).max(mouse.saturating_sub(look.w));
+        let mut rights: Vec<(f32, usize)> = (from..s.width).map(|x| (likeness(s, look, x, y), x)).filter(|r| r.0 > PERHAPS * 0.8).collect();
+        rights.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let exact = rights.iter().take(6).map(|&(_, x)| e.right.best(s, around(x), y.saturating_sub(1)..=y + 1));
+        let (r, right, _) = exact.filter(|r| r.2.abs_diff(top) <= 2).max_by(|a, b| a.0.total_cmp(&b.0)).filter(|r| r.0 > RIGHT_SURE)?;
+        let top = top as f32;
+        Some(Found { left: left as f32, right: right as f32 + e.width, top, head: top + e.height, title: l + r, ..Default::default() })
     };
-    apart.iter().filter_map(right_end).map(|(score, x, y, right)| (score, exact_place(s, e, x, y, right))).collect()
-}
-
-fn exact_place(s: &Small, e: &Ends, x: usize, y: usize, right: usize) -> Found {
-    let at = |p: &Pattern, x: usize, dx: i32, dy: i32| match (x.checked_add_signed(dx as isize), y.checked_add_signed(dy as isize)) {
-        (Some(x), Some(y)) => likeness(s, p, x, y),
-        _ => 0.0,
-    };
-    let exact = |p: &Pattern, x: usize| x as f32 + between(at(p, x, -1, 0), at(p, x, 0, 0), at(p, x, 1, 0));
-    let top = (y as f32 + between(at(&e.left, x, 0, -1), at(&e.left, x, 0, 0), at(&e.left, x, 0, 1))) * PIXEL;
-    Found {
-        left: exact(&e.left, x) * PIXEL,
-        right: exact(&e.right, right) * PIXEL + e.width,
-        top,
-        head: top + e.height,
-        ..Default::default()
-    }
+    apart.iter().filter_map(whole).collect()
 }
 
 /// The line of text as the game draws it, one row high.
@@ -357,8 +417,9 @@ mod tests {
             }
         };
         let ends = &finder.ends[0].1;
-        draw(&ends.left, left, top, 120);
-        draw(&ends.right, right - ends.right.w, top, 120);
+        // Patterns begin with the second row and column.
+        draw(&ends.left.0[0], left + 1, top + 1, 120);
+        draw(&ends.right.0[0], right - ends.right.0[0].w, top + 1, 120);
         for (y, text) in rows {
             let p = text_pattern(finder.font.as_ref().unwrap(), text);
             let dark = -p.pixels.iter().min().unwrap();
@@ -369,8 +430,12 @@ mod tests {
 
     fn finder() -> Finder {
         let mut seed = 1;
-        let mut random = |w: usize, h: usize| Pattern::new(w, h, &(0..w * h).map(|_| f32::from(noise(&mut seed)) / 2.0).collect::<Vec<_>>());
-        let ends = Ends { left: random(24, 30), right: random(24, 30), width: 96.0, height: 120.0 };
+        let mut random = || {
+            let light: Vec<u8> = (0..24 * 30).map(|_| noise(&mut seed) / 2).collect();
+            let rgba = (0..96 * 120).flat_map(|i| [light[i / 96 / 4 * 24 + i % 96 / 4]; 4]).collect();
+            Picture { width: 96, height: 120, rgba }
+        };
+        let ends = Ends::new(&Head { left: random(), middle: random(), right: random() });
         let font = std::fs::read(std::path::Path::new(&std::env::var("WINDIR").unwrap()).join("Fonts/arial.ttf")).unwrap();
         Finder { ends: vec![(Rarity::Rare, ends)], font: FontVec::try_from_vec(font).ok() }
     }
@@ -385,6 +450,7 @@ mod tests {
             let text = |i: usize| if short { without_ranges(LINES[i]) } else { LINES[i].to_string() };
             let s = screen(&f, (300, 100, 620, 250), &[(170, &text(0)), (181, &text(2)), (192, &text(3))]);
             let found = f.find(&s, Rarity::Rare, (460.0, 300.0), &lines).unwrap();
+            assert!(found.sure(), "{found:?}");
             for (is, want) in [(found.left, 1200.0), (found.right, 2480.0), (found.top, 400.0), (found.bottom, 1000.0)] {
                 assert!((is - want).abs() <= 4.0, "{found:?}");
             }
@@ -401,15 +467,46 @@ mod tests {
     }
 
     #[test]
+    fn finds_a_title_bar_at_every_place_between_two_pixels() {
+        // Soft shapes about 6 pixels wide with a little noise on them.
+        let mut seed = 5;
+        let mut fine = || {
+            let rough: Vec<f32> = (0..12 * 14).map(|_| f32::from(noise(&mut seed))).collect();
+            let soft = |x: usize, y: usize| {
+                let (u, v) = ((x % 6) as f32 / 6.0, (y % 6) as f32 / 6.0);
+                let at = |dx: usize, dy: usize| rough[(y / 6 + dy) * 12 + x / 6 + dx];
+                (at(0, 0) * (1.0 - u) + at(1, 0) * u) * (1.0 - v) + (at(0, 1) * (1.0 - u) + at(1, 1) * u) * v
+            };
+            let light: Vec<u8> = (0..62 * 73).map(|i| (soft(i % 62, i / 62) * 0.8) as u8 + noise(&mut seed) / 6).collect();
+            Picture { width: 62, height: 73, rgba: light.iter().flat_map(|l| [*l; 4]).collect() }
+        };
+        let head = Head { left: fine(), middle: fine(), right: fine() };
+        let e = Ends::new(&head);
+        for shift in 0..STEPS * STEPS {
+            let (left, top) = (800 + shift % STEPS, 400 + shift / STEPS);
+            let mut big = vec![90u8; 1600 * 800];
+            for (p, x0) in [(&head.left, left), (&head.right, left + 500)] {
+                for (i, c) in p.rgba.chunks(4).enumerate() {
+                    big[(top + i / 62) * 1600 + x0 + i % 62] = c[0];
+                }
+            }
+            let mean = |i: usize| (0..16).map(|n| u32::from(big[(i / 400 * 4 + n / 4) * 1600 + i % 400 * 4 + n % 4])).sum::<u32>() / 16;
+            let s = Small { width: 400, height: 200, pixels: (0..400 * 200).map(|i| mean(i) as u8).collect() };
+            let found = titles(&s, &e, (270.0, 0.0));
+            let best = found.iter().max_by(|a, b| a.title.total_cmp(&b.title)).unwrap();
+            assert!(best.title > 1.9, "{shift}: {best:?}");
+            assert_eq!((best.left, best.top, best.right), (left as f32, top as f32, left as f32 + 562.0), "{shift}");
+        }
+    }
+
+    #[test]
     fn a_frame_without_the_text_of_the_item_is_not_the_card() {
         let f = finder();
         let s = screen(&f, (300, 100, 620, 250), &[]);
-        // The ends are not clear, as with a wrong frame.
-        let mut seed = 3;
-        let pixels = s.pixels.iter().map(|p| p / 2 + noise(&mut seed) / 4).collect();
-        let s = Small { pixels, ..s };
-        assert!(!titles(&s, &f.ends[0].1, (460.0, 300.0)).is_empty());
-        assert_eq!(f.find(&s, Rarity::Rare, (460.0, 300.0), &LINES.map(String::from)), None);
+        let found = f.find(&s, Rarity::Rare, (460.0, 300.0), &LINES.map(String::from)).unwrap();
+        assert!(found.likely() && !found.sure(), "{found:?}");
+        // Without any text to compare, the frame is enough.
+        assert!(f.find(&s, Rarity::Rare, (460.0, 300.0), &[]).unwrap().sure());
     }
 
     #[test]
