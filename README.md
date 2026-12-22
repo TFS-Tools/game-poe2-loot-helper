@@ -26,8 +26,9 @@ program:
 - Your settings, your build and the look are in `%APPDATA%\PoE2 Loot Helper`, on your computer only. The data of
   the app with its old name (PoE2 Build Companion) is taken over at the first start.
 - The exe is not signed: on first launch Windows shows "Windows protected your PC" → "More info" → "Run anyway".
-- The app asks github.com for the latest version at start and every 6 hours. It tells you about a new version and
-  opens the download page; it never replaces itself.
+- The app asks github.com for the latest version at start and every 6 hours. If there is a new version, it
+  offers *Update and restart* in the sidebar. Only after your click it downloads the new version, checks its SHA-256
+  against the one on GitHub, puts it in the place of the old one (same file name) and starts it.
 - Play PoE2 in windowed or windowed fullscreen mode, so the overlay can show on top.
 
 ## How to use

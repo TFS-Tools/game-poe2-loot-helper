@@ -11,6 +11,7 @@ mod place;
 mod raster;
 mod theme;
 mod ui;
+mod update;
 mod widgets;
 mod win;
 
@@ -47,8 +48,13 @@ fn main() {
     }
     // Tests never use the global hotkey and never send keys.
     let test = std::env::var_os("LOOT_HELPER_TEST").is_some();
-    if !test && !win::first_instance(TITLE) {
+    // After an update the old version needs a moment to end.
+    let updated = std::env::args().any(|a| a == update::AFTER_UPDATE);
+    if !test && !win::first_instance(TITLE, if updated { 20 } else { 0 }) {
         return;
+    }
+    if let (false, Ok(exe)) = (test, std::env::current_exe()) {
+        std::thread::spawn(move || update::clean_up(&exe));
     }
     let core = core::Core::new();
     let _ = core.overlay.set(overlay::start(core.clone()));
@@ -79,6 +85,11 @@ fn main() {
     );
     if let Some(o) = core.overlay.get() {
         o.quit();
+    }
+    if core.restart.load(std::sync::atomic::Ordering::SeqCst) {
+        if let Err(e) = std::env::current_exe().map_err(|e| e.to_string()).and_then(|exe| update::start(&exe)) {
+            win::error_box(&format!("{e}\nStart the program again."));
+        }
     }
     if let Err(e) = res {
         win::error_box(&format!("The window could not be opened: {e}"));

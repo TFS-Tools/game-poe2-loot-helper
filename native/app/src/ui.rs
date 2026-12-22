@@ -217,7 +217,7 @@ impl App {
                 Update::Failed => "Check failed – retry",
                 _ => "Check for updates",
             };
-            if link(ui, label, 11.0, t.muted()).clicked() && s.update != Update::Checking {
+            if link(ui, label, 11.0, t.muted()).clicked() && !matches!(s.update, Update::Checking | Update::Installing { .. }) {
                 let core = self.core.clone();
                 std::thread::spawn(move || core.check_update());
             }
@@ -236,15 +236,41 @@ impl App {
             ui.painter().circle_filled(r.center(), 3.5, color);
             ui.label(RichText::new(state).size(12.0).color(t.muted()));
         });
-        if let Update::Available { version, url } = &s.update {
-            Frame::new().fill(fade(t.accent(), 0.10)).stroke(Stroke::new(1.0, t.accent_deep())).corner_radius(t.small_radius()).inner_margin(10).show(ui, |ui| {
-                ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                    ui.label(RichText::new(format!("Version {version} available")).font(bold(12.5)).color(t.accent_bright()));
-                    if btn(ui, t, "Open download page", Kind::Normal, 11.5).clicked() {
-                        win::open(url);
-                    }
+        // The sidebar's foot grows upwards, so the last row comes first.
+        let frame = Frame::new().fill(fade(t.accent(), 0.10)).stroke(Stroke::new(1.0, t.accent_deep())).corner_radius(t.small_radius()).inner_margin(10);
+        let head = |ui: &mut Ui, text: String| ui.label(RichText::new(text).font(bold(12.5)).color(t.accent_bright()));
+        match &s.update {
+            Update::Installing { version, percent } => {
+                frame.show(ui, |ui| {
+                    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
+                    ui.painter().rect_filled(bar, 2.0, t.raised());
+                    ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * f32::from(*percent) / 100.0, 4.0)), 2.0, t.accent());
+                    let step = if *percent < 100 { format!("Downloading … {percent} %") } else { "Installing …".into() };
+                    ui.label(RichText::new(step).size(11.5).color(t.muted()));
+                    head(ui, format!("Updating to {version}"));
                 });
-            });
+            }
+            Update::Available { release, problem } => {
+                frame.show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    if release.file.is_some() {
+                        if link(ui, "What is new?", 11.0, t.muted()).clicked() {
+                            win::open(&release.page);
+                        }
+                        let r = btn(ui, t, "Update and restart", Kind::Primary, 11.5);
+                        if r.on_hover_text("Downloads the new version, puts it in the place of this one and starts it").clicked() {
+                            self.core.install_update();
+                        }
+                    } else if btn(ui, t, "Open download page", Kind::Normal, 11.5).clicked() {
+                        win::open(&release.page);
+                    }
+                    if let Some(problem) = problem {
+                        text(ui, problem, 11.0, t.bad());
+                    }
+                    head(ui, format!("Version {} available", release.version));
+                });
+            }
+            _ => {}
         }
     }
 

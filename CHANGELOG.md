@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.9
+
+**Added**
+- Updates: if there is a new version, the app offers *Update and restart* in the sidebar. After your click it downloads
+  the new version, checks it, replaces the old one and starts it. The file keeps its name, so shortcuts and the AI
+  connection still work. If something fails, the old version stays.
+
+**Fixed**
+- The box for a new version filled the whole sidebar. It is now only as high as its text.
+
 ## 0.2.8
 
 **Fixed**

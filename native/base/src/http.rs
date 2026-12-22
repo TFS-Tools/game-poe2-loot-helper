@@ -54,6 +54,13 @@ impl Response {
 pub trait Http: Send + Sync {
     /// Err only if there was no answer at all; HTTP errors are answers with their status.
     fn send(&self, req: &Request) -> Result<Response, String>;
+
+    /// A file of known size. `progress` gets the number of bytes that are here.
+    fn download(&self, url: &str, size: u64, progress: &dyn Fn(u64)) -> Result<Vec<u8>, String> {
+        let r = self.send(&Request { max_bytes: size, ..Request::get(url) })?;
+        progress(r.body.len() as u64);
+        if r.ok() { Ok(r.body) } else { Err(format!("The server answered with error {}.", r.status)) }
+    }
 }
 
 /// A closure works as a fake server in tests.
@@ -81,6 +88,23 @@ impl Default for Web {
 }
 
 impl Http for Web {
+    fn download(&self, url: &str, size: u64, progress: &dyn Fn(u64)) -> Result<Vec<u8>, String> {
+        let request = self.0.get(url).config().timeout_global(Some(Duration::from_secs(900))).build();
+        let mut res = request.call().map_err(|e| format!("The download failed: {e}"))?;
+        if !res.status().is_success() {
+            return Err(format!("The server answered with error {}.", res.status().as_u16()));
+        }
+        let mut reader = res.body_mut().as_reader().take(size + 1);
+        let (mut data, mut part) = (Vec::with_capacity(size as usize), vec![0; 1 << 16]);
+        loop {
+            match reader.read(&mut part).map_err(|e| format!("The download failed: {e}"))? {
+                0 => return Ok(data),
+                n => data.extend(&part[..n]),
+            }
+            progress(data.len() as u64);
+        }
+    }
+
     fn send(&self, req: &Request) -> Result<Response, String> {
         use ureq::ResponseExt;
         let err = |e: ureq::Error| e.to_string();

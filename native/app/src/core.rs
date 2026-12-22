@@ -1,11 +1,11 @@
 //! Everything the app does, without the windows: builds, item check, target build, upgrade search, updates.
 //! Slow work runs on its own threads; the windows read a snapshot of `State`.
-use crate::{hotkey, overlay, theme::Theme, win};
+use crate::{hotkey, overlay, theme::Theme, update, win};
 use base::{
     buildcode::{decode_build_code, encode_build_code, normalize_build_code},
     http::{Http, Request, Web},
     types::*,
-    util::{compare_versions, iso, now_iso, now_ms, parse_iso},
+    util::{iso, now_iso, now_ms, parse_iso},
 };
 use eframe::egui;
 use engine::{
@@ -28,7 +28,9 @@ use std::{
 };
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-const RELEASES: &str = "https://api.github.com/repos/TFS-Tools/game-poe2-loot-helper/releases/latest";
+/// One exe with everything inside, or a folder with normal files.
+const PORTABLE: bool = cfg!(feature = "portable");
+pub const RELEASES: &str = "https://api.github.com/repos/TFS-Tools/game-poe2-loot-helper/releases/latest";
 const NINJA_LOOK_EVERY: Duration = Duration::from_secs(15);
 const NINJA_WAIT: Duration = Duration::from_secs(4 * 60);
 
@@ -52,9 +54,15 @@ pub enum Update {
     Checking,
     Newest,
     Failed,
-    Available {
+    /// Download (up to 100 %), then the exchange of the files.
+    Installing {
         version: String,
-        url: String,
+        percent: u8,
+    },
+    Available {
+        release: update::Release,
+        /// Why the last try did not work.
+        problem: Option<String>,
     },
 }
 
@@ -151,6 +159,8 @@ pub struct Core {
     pub ctx: OnceLock<egui::Context>,
     pub overlay: OnceLock<overlay::Handle>,
     web: Arc<dyn Http>,
+    /// The new version is installed: start it when this one ends.
+    pub restart: AtomicBool,
     trade: Mutex<TradeClient>,
     rates: Mutex<Option<CurrencyRates>>,
     watch: Mutex<pobfile::Watch>,
@@ -231,6 +241,7 @@ impl Core {
             look: OnceLock::new(),
             trade: Mutex::new(TradeClient::new(web.clone())),
             web,
+            restart: AtomicBool::new(false),
             rates: Mutex::default(),
             watch: Mutex::default(),
             written: Mutex::new(text),
@@ -1032,26 +1043,64 @@ impl Core {
         self.change(|s| s.theme = theme);
     }
 
-    // ---------- Updates: the app only tells about a new version ----------
+    // ---------- Updates: installed only after a click ----------
 
     pub fn check_update(&self) {
-        self.change(|s| s.update = Update::Checking);
+        // Not during an update.
+        let mut free = true;
+        self.change(|s| {
+            free = !matches!(s.update, Update::Installing { .. } | Update::Checking);
+            if free {
+                s.update = Update::Checking;
+            }
+        });
+        if !free {
+            return;
+        }
         let update = match self.web.send(&Request::get(RELEASES)) {
             Ok(r) if r.status == 404 => Update::Newest, // nothing published yet
             Ok(r) if r.ok() => match r.json() {
-                Ok(v) => {
-                    let (version, url) = (v["tag_name"].as_str().unwrap_or(""), v["html_url"].as_str().unwrap_or(""));
-                    if compare_versions(version, VERSION) > 0 && url.starts_with("https://github.com/") {
-                        Update::Available { version: version.trim_start_matches('v').into(), url: url.into() }
-                    } else {
-                        Update::Newest
-                    }
-                }
+                Ok(v) => update::newer(&v, VERSION, PORTABLE).map_or(Update::Newest, |release| Update::Available { release, problem: None }),
                 Err(_) => Update::Failed,
             },
             _ => Update::Failed,
         };
         self.change(|s| s.update = update);
+    }
+
+    /// The user's click on "Update and restart".
+    pub fn install_update(self: &Arc<Self>) {
+        let Update::Available { release, .. } = self.state().update.clone() else { return };
+        let Some(file) = release.file.clone() else { return };
+        let step = |percent| Update::Installing { version: release.version.clone(), percent };
+        self.change(|s| s.update = step(0));
+        let (core, release) = (self.clone(), release.clone());
+        thread::spawn(move || {
+            let version = release.version.clone();
+            let last = std::cell::Cell::new(0);
+            let progress = |percent| {
+                if last.replace(percent) != percent {
+                    core.change(|s| s.update = Update::Installing { version: version.clone(), percent });
+                }
+            };
+            let res = std::env::current_exe()
+                .map_err(|e| e.to_string())
+                .and_then(|exe| update::install(&exe, &update::download(&*core.web, &file, &progress)?, PORTABLE));
+            match res {
+                Ok(()) => {
+                    log(&format!("version {version} installed, restart"));
+                    core.restart.store(true, SeqCst);
+                    if let Some(ctx) = core.ctx.get() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        ctx.request_repaint();
+                    }
+                }
+                Err(e) => {
+                    log(&format!("update to {version}: {e}"));
+                    core.change(|s| s.update = Update::Available { release, problem: Some(e) });
+                }
+            }
+        });
     }
 }
 

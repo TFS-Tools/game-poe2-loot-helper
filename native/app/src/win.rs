@@ -302,15 +302,50 @@ pub fn error_box(text: &str) {
     unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide("PoE2 Loot Helper").as_ptr(), MB_ICONERROR) };
 }
 
-/// False if the app already runs; then its window comes to the front.
-pub fn first_instance(title: &str) -> bool {
+/// SHA-256 in hexadecimal, calculated by Windows.
+pub fn sha256(data: &[u8]) -> Option<String> {
+    use windows_sys::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
+    let mut hash = [0u8; 32];
+    let status = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, null_mut(), 0, data.as_ptr() as _, u32::try_from(data.len()).ok()?, hash.as_mut_ptr(), 32) };
+    (status == 0).then(|| hash.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Unpacks a zip with the tar of Windows, without a window.
+pub fn unpack(zip: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let tar = std::path::Path::new(&std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join("System32\\tar.exe");
+    let out = std::process::Command::new(tar).arg("-xf").arg(zip).arg("-C").arg(to).creation_flags(0x0800_0000).output();
+    match out {
+        Ok(o) if o.status.success() => Ok(()),
+        Ok(o) => Err(format!("The new version could not be unpacked: {}", String::from_utf8_lossy(&o.stderr).trim())),
+        Err(e) => Err(format!("The new version could not be unpacked: {e}")),
+    }
+}
+
+/// False if the app already runs, also after this many seconds; then its window comes to the front.
+pub fn first_instance(title: &str, wait: u32) -> bool {
+    for _ in 0..wait * 10 {
+        if unsafe { instance() } {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    unsafe {
+        if instance() {
+            return true;
+        }
+        show_window(FindWindowW(null_mut(), wide(title).as_ptr()));
+        false
+    }
+}
+
+unsafe fn instance() -> bool {
     unsafe {
         let handle = CreateMutexW(null_mut(), 1, wide("PoE2LootHelperRunning").as_ptr());
         if GetLastError() != ERROR_ALREADY_EXISTS {
             return true; // kept until the process ends
         }
         CloseHandle(handle);
-        show_window(FindWindowW(null_mut(), wide(title).as_ptr()));
         false
     }
 }

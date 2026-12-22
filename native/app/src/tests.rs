@@ -141,6 +141,29 @@ fn pages_and_buttons() {
     }
     screen.save("character");
 
+    // A new version: with a checked file it can be installed, without one only the page opens.
+    let name = "PoE2-Loot-Helper-99.0.0.exe";
+    let mut release = serde_json::json!({"html_url": "https://github.com/x", "assets": [{"name": name, "size": 5, "digest": format!("sha256:{}", "0".repeat(64)),
+        "browser_download_url": format!("https://github.com/TFS-Tools/game-poe2-loot-helper/releases/download/v99.0.0/{name}")}]});
+    let offer = |v: &serde_json::Value, problem: Option<&str>| {
+        let update = crate::core::Update::Available { release: crate::update::newer(v, "1.0.0", true).unwrap(), problem: problem.map(Into::into) };
+        core.change(|s| s.update = update);
+    };
+    offer(&release, Some("The download failed: no connection"));
+    screen.settle();
+    assert!(screen.has("Version 99.0.0 available") && screen.has("Update and restart") && screen.has("The download failed") && !screen.has("Open download page"));
+    screen.save("update");
+    release["assets"][0]["digest"] = serde_json::Value::Null;
+    offer(&release, None);
+    screen.settle();
+    assert!(screen.has("Open download page") && !screen.has("Update and restart"));
+    core.change(|s| s.update = crate::core::Update::Installing { version: "99.0.0".into(), percent: 40 });
+    screen.settle();
+    assert!(screen.has("Downloading … 40 %") && screen.has("Check for updates"));
+    screen.save("updating");
+    core.change(|s| s.update = crate::core::Update::Newest);
+    screen.settle();
+
     // The other weapon set.
     screen.click("I");
     screen.save("character-set-1");
