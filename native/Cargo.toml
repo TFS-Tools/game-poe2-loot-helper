@@ -27,6 +27,10 @@ opt-level = 3
 
 [profile.release]
 opt-level = 3
-lto = "fat"
-codegen-units = 1
+# "fat" with one unit makes the program 10 % smaller, but uses only one processor core: six times slower.
+lto = "thin"
 strip = true
+
+# The build script packs Path of Building: slow without optimisation.
+[profile.release.build-override]
+opt-level = 3
